@@ -1,0 +1,148 @@
+"""Pydantic models for mandates and checkouts.
+
+All models forbid extra fields and are frozen. Money fields are strict ints
+(tetri): a float, a numeric string or a bool is rejected, not coerced.
+Collections are tuples so a validated object cannot be mutated afterwards.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .canonical import canonical_json, sha256_hex
+
+# ---------- shared field types ----------
+
+Tetri = Annotated[int, Field(strict=True, ge=0)]
+PositiveTetri = Annotated[int, Field(strict=True, gt=0)]
+UnixTime = Annotated[int, Field(strict=True, ge=0)]
+Identifier = Annotated[
+    str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+]
+Slug = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+CurrencyCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+CartHash = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
+B64Url = Annotated[str, StringConstraints(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")]
+
+PaymentMethod = Literal["card", "credit"]  # credit = installment (განვადება)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# ---------- key binding ----------
+
+
+class EcPublicJwk(_Strict):
+    """A P-256 public key as a JWK. extra="forbid" means a private key ('d') is rejected."""
+
+    kty: Literal["EC"]
+    crv: Literal["P-256"]
+    x: B64Url
+    y: B64Url
+
+
+class Cnf(_Strict):
+    """Confirmation claim (RFC 7800): the key that is allowed to act on this mandate."""
+
+    jwk: EcPublicJwk
+
+
+# ---------- mandates ----------
+
+
+class OpenMandate(_Strict):
+    """Signed once by the user. Defines what the agent may do on its own."""
+
+    mandate_id: Identifier
+    user_id: Identifier
+    cnf: Cnf
+    task: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    currency: Literal["GEL"]
+    budget_total: PositiveTetri
+    auto_limit_per_purchase: Tetri
+    allowed_categories: Annotated[tuple[Slug, ...], Field(min_length=1, max_length=50)]
+    allowed_merchants: Annotated[tuple[Slug, ...], Field(min_length=1, max_length=50)]
+    allowed_payment_methods: Annotated[tuple[PaymentMethod, ...], Field(min_length=1, max_length=5)]
+    credit_requires_human: bool
+    nbf: UnixTime
+    exp: UnixTime
+
+    @model_validator(mode="after")
+    def _consistent(self) -> OpenMandate:
+        if self.nbf >= self.exp:
+            raise ValueError("nbf must be earlier than exp")
+        if self.auto_limit_per_purchase > self.budget_total:
+            raise ValueError("auto_limit_per_purchase cannot exceed budget_total")
+        return self
+
+
+class ClosedMandate(_Strict):
+    """Signed by the agent's key (the one in cnf), once per purchase."""
+
+    mandate_id: Identifier
+    merchant: Slug
+    checkout_id: Identifier
+    cart_hash: CartHash
+    total: Tetri
+    payment_method: PaymentMethod
+    iat: UnixTime
+
+
+# ---------- checkout (as control fetched it from the shop) ----------
+
+
+class CheckoutLine(_Strict):
+    sku: Identifier
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    category: Slug
+    quantity: Annotated[int, Field(strict=True, ge=1, le=1000)]
+    unit_price: Tetri
+
+
+class Checkout(_Strict):
+    checkout_id: Identifier
+    merchant: Slug
+    currency: CurrencyCode
+    lines: Annotated[tuple[CheckoutLine, ...], Field(min_length=1, max_length=100)]
+    total: Tetri
+
+    @model_validator(mode="after")
+    def _total_matches_lines(self) -> Checkout:
+        expected = sum(line.quantity * line.unit_price for line in self.lines)
+        if self.total != expected:
+            raise ValueError(f"total {self.total} does not equal sum of lines {expected}")
+        return self
+
+
+def cart_hash(checkout: Checkout) -> str:
+    """Hash of the whole checkout (id, merchant, currency, lines, total)."""
+    return "sha256:" + sha256_hex(canonical_json(checkout.model_dump(mode="json")))
+
+
+# ---------- statements signed by the user (besides the open mandate) ----------
+
+
+class ApprovalStatement(_Strict):
+    """The user's signed answer to one "ask". Bound to the exact cart by cart_hash."""
+
+    approval_id: Identifier
+    cart_hash: CartHash
+    decision: Literal["approve", "deny"]
+    iat: UnixTime
+
+
+class RevokeStatement(_Strict):
+    mandate_id: Identifier
+    iat: UnixTime
+
+
+class KeyEndorsement(_Strict):
+    """An existing user key vouches for a new key of the same user."""
+
+    user_id: Identifier
+    new_kid: Annotated[str, StringConstraints(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")]
+    iat: UnixTime

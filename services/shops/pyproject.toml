@@ -1,0 +1,26 @@
+[project]
+name = "mandaturi-shops"
+version = "0.1.0"
+description = "Two mock Georgian shops as MCP servers"
+requires-python = ">=3.12"
+dependencies = ["mcp==2.3.0", "uvicorn[standard]>=0.32", "starlette>=0.40"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.setuptools.package-data]
+app = ["catalogs/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,324 @@
+"""Control's state tables (everything except the audit log) and small typed accessors.
+
+All writes happen inside Database.transaction(), usually together with an audit entry.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from typing import Any
+
+from .db import Database
+from .mandates import TrustedUserKey, jwk_to_public_key, jwk_thumbprint
+from .models import EcPublicJwk
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS user_keys (
+    kid        TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    jwk        TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agents (
+    kid        TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    jwk        TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mandates (
+    mandate_id TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    agent_kid  TEXT NOT NULL,
+    token      TEXT NOT NULL,
+    claims     TEXT NOT NULL,
+    status     TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+    created_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    cart_hash      TEXT PRIMARY KEY,
+    mandate_id     TEXT NOT NULL,
+    merchant       TEXT NOT NULL,
+    checkout_id    TEXT NOT NULL,
+    total          INTEGER NOT NULL,
+    payment_method TEXT NOT NULL,
+    decision       TEXT NOT NULL CHECK (decision IN ('allow', 'ask', 'block')),
+    reason_code    TEXT NOT NULL,
+    reason_text    TEXT NOT NULL,
+    closed_token   TEXT NOT NULL,
+    checkout_json  TEXT NOT NULL,
+    decided_at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    approval_id   TEXT PRIMARY KEY,
+    cart_hash     TEXT NOT NULL UNIQUE REFERENCES decisions(cart_hash),
+    mandate_id    TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'failed')),
+    created_at    INTEGER NOT NULL,
+    expires_at    INTEGER NOT NULL,
+    resolved_at   INTEGER,
+    resolution    TEXT,
+    failure_code  TEXT
+);
+CREATE TABLE IF NOT EXISTS payments (
+    order_id       TEXT PRIMARY KEY,
+    cart_hash      TEXT NOT NULL UNIQUE REFERENCES decisions(cart_hash),
+    mandate_id     TEXT NOT NULL,
+    merchant       TEXT NOT NULL,
+    amount         INTEGER NOT NULL CHECK (amount >= 0),
+    currency       TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    provider       TEXT NOT NULL,
+    status         TEXT NOT NULL CHECK (status IN ('charging', 'approved', 'declined', 'unknown')),
+    provider_ref   TEXT,
+    detail         TEXT,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quarantine (
+    id         INTEGER PRIMARY KEY,
+    merchant   TEXT NOT NULL,
+    sku        TEXT,
+    rules      TEXT NOT NULL,
+    sample     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+# Money counted against the budget: anything that is, or may be, charged.
+SPENDING_STATUSES = ("charging", "approved", "unknown")
+
+
+@dataclass(frozen=True)
+class MandateRecord:
+    mandate_id: str
+    user_id: str
+    agent_kid: str
+    token: str
+    claims: dict[str, Any]
+    status: str
+    created_at: int
+    revoked_at: int | None
+
+
+class Store:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        db.conn.executescript(SCHEMA)
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self.db.conn
+
+    # ---------------- keys ----------------
+
+    def trusted_user_keys(self) -> dict[str, TrustedUserKey]:
+        out: dict[str, TrustedUserKey] = {}
+        for row in self.conn.execute("SELECT kid, user_id, jwk FROM user_keys"):
+            jwk = EcPublicJwk.model_validate_json(row["jwk"])
+            out[row["kid"]] = TrustedUserKey(row["user_id"], jwk_to_public_key(jwk))
+        return out
+
+    def user_key_count(self, user_id: str) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()[0]
+
+    def add_user_key(self, user_id: str, jwk: EcPublicJwk, now: int) -> str:
+        kid = jwk_thumbprint(jwk)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO user_keys (kid, user_id, jwk, created_at) VALUES (?, ?, ?, ?)",
+            (kid, user_id, jwk.model_dump_json(), now),
+        )
+        return kid
+
+    def user_keys(self) -> list[dict[str, Any]]:
+        return [dict(r) | {"jwk": json.loads(r["jwk"])} for r in self.conn.execute(
+            "SELECT kid, user_id, jwk, created_at FROM user_keys ORDER BY created_at")]
+
+    def clear_user_keys(self) -> None:
+        self.conn.execute("DELETE FROM user_keys")
+
+    def upsert_agent(self, name: str, jwk: EcPublicJwk, now: int) -> str:
+        kid = jwk_thumbprint(jwk)
+        self.conn.execute(
+            "INSERT INTO agents (kid, name, jwk, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(kid) DO UPDATE SET name = excluded.name",
+            (kid, name, jwk.model_dump_json(), now),
+        )
+        return kid
+
+    def agents(self) -> list[dict[str, Any]]:
+        return [dict(r) | {"jwk": json.loads(r["jwk"])} for r in self.conn.execute(
+            "SELECT kid, name, jwk, created_at FROM agents ORDER BY created_at DESC")]
+
+    def agent_kids(self) -> set[str]:
+        return {r[0] for r in self.conn.execute("SELECT kid FROM agents")}
+
+    # ---------------- mandates ----------------
+
+    def insert_mandate(self, mandate_id: str, user_id: str, agent_kid: str, token: str,
+                       claims: dict[str, Any], now: int) -> None:
+        self.conn.execute(
+            "INSERT INTO mandates (mandate_id, user_id, agent_kid, token, claims, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, 'active', ?)",
+            (mandate_id, user_id, agent_kid, token, json.dumps(claims, ensure_ascii=False), now),
+        )
+
+    def mandate(self, mandate_id: str) -> MandateRecord | None:
+        row = self.conn.execute("SELECT * FROM mandates WHERE mandate_id = ?", (mandate_id,)).fetchone()
+        if row is None:
+            return None
+        return MandateRecord(row["mandate_id"], row["user_id"], row["agent_kid"], row["token"],
+                             json.loads(row["claims"]), row["status"], row["created_at"], row["revoked_at"])
+
+    def mandates(self) -> list[MandateRecord]:
+        rows = self.conn.execute("SELECT mandate_id FROM mandates ORDER BY created_at DESC").fetchall()
+        return [m for r in rows if (m := self.mandate(r[0])) is not None]
+
+    def revoke_mandate(self, mandate_id: str, now: int) -> None:
+        self.conn.execute(
+            "UPDATE mandates SET status = 'revoked', revoked_at = ? WHERE mandate_id = ? AND status = 'active'",
+            (now, mandate_id),
+        )
+
+    # ---------------- money ----------------
+
+    def spent(self, mandate_id: str) -> int:
+        marks = ",".join("?" * len(SPENDING_STATUSES))
+        row = self.conn.execute(
+            f"SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mandate_id = ? AND status IN ({marks})",
+            (mandate_id, *SPENDING_STATUSES),
+        ).fetchone()
+        return int(row[0])
+
+    def paid(self, mandate_id: str) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mandate_id = ? AND status = 'approved'",
+            (mandate_id,),
+        ).fetchone()
+        return int(row[0])
+
+    # ---------------- decisions ----------------
+
+    def decision(self, cart_hash: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM decisions WHERE cart_hash = ?", (cart_hash,)).fetchone()
+
+    def insert_decision(self, **row: Any) -> None:
+        cols = ", ".join(row)
+        self.conn.execute(f"INSERT INTO decisions ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+    def decision_count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
+
+    # ---------------- approvals ----------------
+
+    def insert_approval(self, approval_id: str, cart_hash: str, mandate_id: str, now: int, ttl: int) -> None:
+        self.conn.execute(
+            "INSERT INTO approvals (approval_id, cart_hash, mandate_id, status, created_at, expires_at) "
+            "VALUES (?, ?, ?, 'pending', ?, ?)",
+            (approval_id, cart_hash, mandate_id, now, now + ttl),
+        )
+
+    def approval(self, approval_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM approvals WHERE approval_id = ?", (approval_id,)).fetchone()
+
+    def approval_for_cart(self, cart_hash: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM approvals WHERE cart_hash = ?", (cart_hash,)).fetchone()
+
+    def resolve_approval(self, approval_id: str, status: str, now: int, *,
+                         resolution: str | None = None, failure_code: str | None = None) -> bool:
+        cur = self.conn.execute(
+            "UPDATE approvals SET status = ?, resolved_at = ?, resolution = ?, failure_code = ? "
+            "WHERE approval_id = ? AND status = 'pending'",
+            (status, now, resolution, failure_code, approval_id),
+        )
+        return cur.rowcount == 1
+
+    def approvals(self, status: str | None = None) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT a.*, d.merchant, d.checkout_id, d.total, d.payment_method, d.reason_code, d.reason_text, "
+            "d.checkout_json FROM approvals a JOIN decisions d USING (cart_hash)"
+        )
+        args: tuple[Any, ...] = ()
+        if status:
+            sql += " WHERE a.status = ?"
+            args = (status,)
+        sql += " ORDER BY a.created_at DESC"
+        out = []
+        for r in self.conn.execute(sql, args):
+            d = dict(r)
+            d["checkout"] = json.loads(d.pop("checkout_json"))
+            out.append(d)
+        return out
+
+    def expired_pending_approvals(self, now: int) -> list[str]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT approval_id FROM approvals WHERE status = 'pending' AND expires_at <= ?", (now,))]
+
+    def pending_approvals_for_mandate(self, mandate_id: str) -> list[str]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT approval_id FROM approvals WHERE status = 'pending' AND mandate_id = ?", (mandate_id,))]
+
+    # ---------------- payments ----------------
+
+    def insert_payment(self, **row: Any) -> None:
+        cols = ", ".join(row)
+        self.conn.execute(f"INSERT INTO payments ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+    def update_payment(self, order_id: str, status: str, now: int, provider_ref: str | None, detail: str) -> None:
+        self.conn.execute(
+            "UPDATE payments SET status = ?, updated_at = ?, provider_ref = COALESCE(?, provider_ref), detail = ? "
+            "WHERE order_id = ?",
+            (status, now, provider_ref, detail, order_id),
+        )
+
+    def payment(self, order_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM payments WHERE order_id = ?", (order_id,)).fetchone()
+
+    def payment_for_cart(self, cart_hash: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM payments WHERE cart_hash = ?", (cart_hash,)).fetchone()
+
+    def payments(self, mandate_id: str | None = None) -> list[dict[str, Any]]:
+        if mandate_id:
+            rows = self.conn.execute("SELECT * FROM payments WHERE mandate_id = ? ORDER BY created_at DESC", (mandate_id,))
+        else:
+            rows = self.conn.execute("SELECT * FROM payments ORDER BY created_at DESC")
+        return [dict(r) for r in rows]
+
+    def unsettled_payments(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM payments WHERE status IN ('charging', 'unknown') ORDER BY created_at").fetchall()
+
+    # ---------------- quarantine ----------------
+
+    def add_quarantine(self, merchant: str, sku: str | None, rules: list[str], sample: str, now: int) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO quarantine (merchant, sku, rules, sample, created_at) VALUES (?, ?, ?, ?, ?)",
+            (merchant, sku, json.dumps(rules), sample, now),
+        )
+        return int(cur.lastrowid or 0)
+
+    def is_quarantined(self, merchant: str, sku: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM quarantine WHERE merchant = ? AND sku = ? LIMIT 1", (merchant, sku)).fetchone() is not None
+
+    def quarantine(self, limit: int = 200) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM quarantine ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) | {"rules": json.loads(r["rules"])} for r in rows]
+
+    # ---------------- settings ----------------
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return default if row is None else json.loads(row[0])
+
+    def set_setting(self, key: str, value: Any) -> None:
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value)),
+        )

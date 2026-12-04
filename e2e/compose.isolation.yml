@@ -1,0 +1,42 @@
+# TEST ONLY. Runs the real Compose topology (same networks, addresses and ports)
+# on a locally built runtime image, with each service's source mounted read-only.
+# Used where Docker Hub images cannot be pulled; see e2e/test_compose.py.
+#
+#   docker compose -f docker-compose.yml -f e2e/compose.isolation.yml up -d --no-build
+
+x-runtime: &runtime
+  image: mandaturi-local-runtime:test
+  pull_policy: never
+  working_dir: /srv
+
+services:
+  control:
+    <<: *runtime
+    volumes:
+      - ./services/control:/srv:ro
+      - control-data:/data
+    command: ["python", "-m", "app.main"]
+  shops:
+    <<: *runtime
+    volumes:
+      - ./services/shops:/srv:ro
+    command: ["python", "-m", "uvicorn", "app.server:app", "--host", "0.0.0.0", "--port", "8001"]
+  payment:
+    <<: *runtime
+    environment:
+      MOCK_TIMEOUT_DELAY: "8"
+      MOCK_SETTLE_DELAY: "2"
+    volumes:
+      - ./services/payment:/srv:ro
+    command: ["python", "-m", "uvicorn", "app.server:app", "--host", "0.0.0.0", "--port", "8002"]
+  agent:
+    <<: *runtime
+    environment:
+      AGENT_KEY_PATH: /data/agent_key.pem
+      AGENT_LLM: scripted
+    volumes:
+      - ./services/agent:/srv:ro
+      - agent-data:/data
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+  web:
+    profiles: ["not-in-isolation-test"]   # the UI is tested separately in test_browser.py

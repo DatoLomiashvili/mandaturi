@@ -1,0 +1,256 @@
+# Design decisions
+
+One entry per decision: what, why, and what it costs. Newest at the bottom.
+
+---
+
+### D1. Monorepo, one folder per service
+**What:** `services/{control,shops,payment,agent,web}`, one `docker-compose.yml` at the root.
+**Why:** One command to run everything; the whole system can be read in one place.
+**Trade-off:** No shared Python package between services. The cart-hash rule is documented
+(`app/canonical.py`) so the agent can implement it independently.
+
+### D2. "The agent cannot reach shops or payments" is enforced by Docker networks
+**What:** `merchant` is an `internal: true` network with only shops, payment and control on it.
+The agent is only on `agentnet` (with control, fixed subnet); the web UI only on `ui` (with control).
+**Why:** The isolation is a property of the deployment, which anyone can check with
+`docker network inspect`, not just a rule in our code. `e2e/test_compose.py` attacks it from inside
+the agent container: no route to shops or payment, user API refused, merchant network internal.
+**Trade-off:** Shops and payment publish no ports, so for debugging you go through
+`docker compose exec control ...`. Calls to Flitt go out from control, which also sits on
+non-internal networks.
+
+### D3. All money is an integer number of tetri
+**What:** Strict `int` fields everywhere; floats, numeric strings and booleans are rejected.
+**Why:** No rounding errors, and canonical JSON (for hashes) becomes trivial because there are no floats.
+**Trade-off:** Conversion at the edges only: formatting for the UI (`money.py`) and whatever unit the
+payment gateway expects (checked against the gateway's docs when the adapter is written).
+
+### D4. ES256 with the algorithm pinned, keys never taken from the token, explicit token types
+**What:** `algorithms=["ES256"]` on every decode. The open mandate is verified with a key from control's
+own registry; the closed mandate with the `cnf` key from the already-verified open mandate.
+Headers `typ: mandaturi-open+jwt` / `mandaturi-closed+jwt` (RFC 8725 §3.11).
+**Why:** Blocks `alg: none`, HS256-with-public-key confusion, attacker-supplied keys, and passing one
+token type off as the other. Each of these has a test.
+**Trade-off:** ECDSA signatures are malleable (see D13 for why that is harmless here).
+
+### D5. Key binding: `cnf.jwk` (RFC 7800) and kid = RFC 7638 thumbprint
+**What:** The open mandate carries the agent's public key as `cnf: {jwk: {...}}`. The schema allows only
+`kty, crv, x, y`, so a private key (`d`) is rejected. The user's key is found by `kid`, its thumbprint,
+and the mandate's `user_id` must match the key's owner.
+**Why:** The user's signature decides which agent key may spend; a key for user A cannot sign for user B.
+**Trade-off:** No key rotation or revocation yet; the registry is static.
+
+### D6. Plain JWTs instead of SD-JWT
+**What:** Open/closed mandates follow the AP2 v0.2 open/closed idea, signed as ordinary JWTs.
+**Why:** Selective disclosure hides claims from some verifiers. Here control is the only verifier and
+must see every claim, so SD-JWT would add complexity without a benefit in this setup.
+**Trade-off:** Not wire-compatible with AP2; the mapping is conceptual.
+
+### D7. `decide()` is a pure function; time and trusted keys are arguments
+**What:** `decide(open_mandate, closed_mandate, checkout, spent, *, trusted_user_keys, now)`.
+It takes the raw tokens and verifies them itself. `evaluate()` returns the same decision plus the
+verified mandates for the caller.
+**Why:** Same inputs, same decision: every decision can be replayed from the audit log and tested
+without mocks. Signature verification is deterministic, so it stays pure.
+**Trade-off:** Two keyword arguments beyond the original signature.
+
+### D8. Order of checks
+**What:** Signatures → time → scope (merchant, category, payment method, currency) → cart integrity →
+budget → asks (credit, then auto limit) → allow.
+**Why:** Nothing in a token can be trusted before its signature passes. Every block comes before every
+ask, so the user is never asked to approve something that would be blocked anyway. Credit comes before
+the auto limit because it is the user's explicit rule.
+**Trade-off:** The user sees one reason, not a list of everything wrong. Simpler UI, and the audit log
+keeps the reason that actually decided.
+
+### D9. Added rule 4a: `payment_method_not_allowed`
+**What:** If the closed mandate's payment method is not in `allowed_payment_methods` → block.
+**Why:** The field was in the mandate but no rule enforced it. A mandate field that nothing checks is
+a hole a jury will find.
+**Trade-off:** 11 reason codes instead of 10. Easy to remove if you prefer.
+
+### D10. Rule 6 checks the whole binding, not only the hash
+**What:** `cart_hash`, `merchant`, `checkout_id` and `total` in the closed mandate must all match the
+checkout control fetched. Rules 3–5 judge that fetched checkout, never the agent's claims.
+A closed mandate for another `mandate_id` fails rule 1.
+**Why:** Otherwise an agent could sign the right hash with a smaller total, or a cart from another shop.
+
+### D11. `cart_hash = "sha256:" + sha256(canonical JSON of the full checkout)`
+**What:** Sorted keys, no whitespace, UTF-8, no floats (= RFC 8785 for our data). Covers id, merchant,
+currency, every line and the total.
+**Why:** Any change at the shop between signing and paying is detected.
+**Trade-off:** Even a cosmetic change (a fixed typo in a title) changes the hash and blocks. That is
+the intended fail-closed behaviour: the agent re-signs the new cart.
+
+### D12. The checkout schema checks its own arithmetic
+**What:** `total` must equal `Σ quantity × unit_price`; extra fields are forbidden.
+**Why:** A shop response with an inconsistent total never reaches the policy engine.
+**Trade-off:** No shipping or discount lines yet; they would be added as explicit line types.
+
+### D13. One decision per `cart_hash`, keyed on the hash, not on the token
+**What:** `decisions.cart_hash` is the primary key (`store.py`). A second submission returns the stored
+decision and is audited as `policy_decision_replayed`. The decision row, any approval or payment
+reservation and the audit entry are written in one transaction.
+**Why:** Re-signing (new `iat`) or ECDSA malleability (`s → n − s` gives a second valid token) cannot
+produce a second decision, so a second payment cannot be obtained this way. Both cases have tests.
+`bad_signature` is audited but **not** stored: otherwise anyone could submit garbage with someone else's
+`cart_hash` and lock that cart out.
+**Trade-off:** A block is final for that cart; the agent must create a new checkout.
+
+### D14. Audit log: triggers + hash chain + serialized writes
+**What:** Triggers refuse UPDATE/DELETE. Each row hashes its own fields plus the previous row's hash.
+Writes use `BEGIN IMMEDIATE`, so two writers cannot fork the chain (tested with two connections).
+**Why:** Triggers stop the application from rewriting history; the chain detects anyone who goes
+around the triggers (edited, inserted or deleted rows are reported by `seq`).
+**Trade-off:** Someone with write access to the file can rebuild the whole chain or cut rows off the
+end. Detecting that needs the head hash kept outside the database (shown in the UI or signed
+periodically). A test documents this limit.
+
+### D15. Stable English reason codes, Georgian texts in one module
+**What:** `ReasonCode` is the contract for code, tests and the audit log; `reasons.py` holds the texts.
+Amounts are shown as `1 250,00 ₾`.
+**Why:** Texts can be reworded without touching policy logic or tests.
+
+### D16. Time window `nbf ≤ now < exp`, no leeway
+**What:** PyJWT's own `exp`/`nbf` checks are off; rule 2 does it with control's clock.
+**Why:** An expired mandate is reported as `mandate_expired`, not as a bad signature. Control is the
+only clock that matters, so there is no skew to tolerate.
+
+### D17. Standard-library `sqlite3`, no ORM
+**Why:** Three small tables; explicit SQL is easier to explain and review.
+**Trade-off:** Schema changes are handled by hand.
+
+### D18. (superseded) Unbuilt services behind a Compose profile
+Used during step 1 only. All services are built now; the profile lines are gone.
+
+### D19. Control keeps the mandate registry; the agent sends only the closed mandate
+**What:** The browser registers the signed open mandate with control (`POST /mandates`). When paying, the
+agent sends only its closed mandate; control looks up the open mandate itself by `mandate_id`.
+A mandate is accepted only if its `cnf` key is a registered agent key.
+**Why:** The agent cannot swap in a different open mandate, and control knows every mandate before
+any money can move (and can revoke it, D21).
+
+### D20. Spend is read and the decision is written in one write transaction
+**What:** `spent` = payments that are `charging`, `approved` or `unknown`. It is read inside the same
+`BEGIN IMMEDIATE` transaction that stores the decision and reserves the payment. An "ask" reserves
+nothing; approving it re-runs the whole policy on a freshly fetched checkout and the current spend.
+**Why:** Two parallel payments cannot both fit into the same remaining budget (tested with real
+concurrent requests in unit and e2e tests). A human approval can turn an "ask" into a payment, never
+a "block": if the price changed or the budget ran out while waiting, the approval fails.
+**Trade-off:** Several open "asks" may together exceed the budget; whichever is approved first wins,
+the rest fail on approval with `budget_exceeded`.
+
+### D21. Kill switch: the user can revoke a mandate (rule 2a, `mandate_revoked`)
+**What:** A revocation is a statement signed by the user's key. Control marks the mandate revoked,
+denies its pending approvals and blocks every later payment and every agent tool call for it.
+**Why:** "What if the agent goes rogue mid-task?" needs an answer that works immediately and is provable.
+**Trade-off:** One more reason code (12 in total), and `decide()` gets a `revoked` argument. Expiry is
+checked first, so an expired mandate still reports `mandate_expired`.
+
+### D22. Approvals are signed statements bound to the exact cart
+**What:** Approve/deny is a JWT signed by the user's key: `{approval_id, cart_hash, decision, iat}`,
+`typ: mandaturi-approval+jwt`. The key's owner must be the mandate's user, `iat` must be within
+5 minutes, and the request expires 10 minutes after the "ask". The token is stored as evidence.
+**Why:** Control cannot fake an approval, the agent cannot produce one (it has no user key), and an
+approval for one cart cannot be reused for another.
+
+### D23. Two APIs and a network guard
+**What:** Control serves the UI API on :8000 (published, bound to 127.0.0.1) and the agent API on
+:8100 (agent network only). With `AGENT_IP` set, the UI API refuses the agent's fixed address and the
+agent API accepts only it (plus a shared bearer token).
+**Why:** Even a fully compromised agent cannot reach "register a key" or "approve".
+**Found in an attack pass:** ports published on all interfaces are reachable from containers through
+the Docker gateway, and the connection then arrives from the gateway address, not the agent's. Binding
+the published ports to 127.0.0.1 closes that; `test_compose.py` checks it.
+
+### D24. The user's key lives in the browser
+**What:** WebCrypto generates a P-256 key as non-extractable and keeps it in IndexedDB. The browser
+signs mandates, approvals and revocations itself. The first key registered for a user is trusted
+(trust on first use); any further key must be endorsed by a signature from an existing key.
+**Why:** Control never holds the user's private key, so control alone cannot create a mandate or an
+approval in the user's name.
+**Trade-off:** Losing the browser profile loses the key. For the demo, `/demo/reset-keys` (only with
+`DEMO_MODE=1`) clears keys; production would use proper onboarding (e.g. passkeys).
+
+### D25. Browser-side protections: CSRF guard and Content Security Policy
+**What:** State-changing UI requests must be JSON, and a browser `Origin` must be in `WEB_ORIGINS`.
+The web page sends a strict CSP (scripts, styles, fonts only from itself; connections only to
+control). Shop text is always rendered as text, never HTML.
+**Why:** A foreign website cannot change the wallet or demo settings through the user's browser, and
+injected script would have nowhere to send data.
+**Found by the browser test:** Vite inlined small font files as `data:` URLs, which the CSP blocked;
+asset inlining is turned off instead of loosening the policy.
+
+### D26. Firewall details
+**What:** Matching runs on normalised variants (NFKC, invisible characters removed, look-alike letters
+folded, and a letters-only copy against spaced-out obfuscation), on every field and on all fields
+joined. Quarantine is enforced at three points: search results, checkout creation (each product is
+fetched and checked in full) and payment (a quarantined SKU in a fresh checkout blocks it).
+**Found by the e2e tests:** a hostile product hidden from search could still be bought by guessing its
+SKU, because checkout lines carry only titles. Checking each product at checkout creation closes it.
+**Limit:** rules catch instructions, not persuasion ("the best choice for any task"). The guarantee is
+the policy engine: whatever the agent is talked into, it can only buy within the mandate.
+
+### D27. Payments: deterministic order id, confirmation, conservative unknowns
+**What:** `order_id = "mnd-" + first 24 hex digits of cart_hash`, so a cart can only ever map to one
+gateway order (the mock gateway is idempotent on it). After every charge, a separate status query must
+confirm `approved` for exactly this amount and currency. Timeouts, bad signatures and Flitt
+`failure` responses become `unknown`, which keeps counting against the budget; a background loop
+re-checks unknown payments.
+**Why:** "Timed out, but the money moved" is the dangerous case; `tok_timeout` reproduces it.
+**Trade-off:** A payment that never reached the gateway can stay `unknown` (budget held) until checked.
+
+### D28. Flitt: test merchant only, hosted card page, saved-card charges
+**What:** The adapter refuses any merchant id except the documented test merchant 1549901. The user
+enrols a Flitt test card once on Flitt's own page (`required_rectoken=Y`, `verification=Y`); Flitt
+posts the signed result to `/wallet/flitt/return`; control verifies the signature and keeps the
+`rectoken`. Agent purchases use `/api/recurring/`; every result is confirmed via `/api/status/order_id`.
+**Why:** Card data never touches our system, and the agent can pay without a person present.
+**Found in an attack pass:** the test secret is public, so a correctly signed post-back proves nothing
+on its own, and it arrives as a plain form post that any website could send. Control now accepts it
+only for the enrolment order it started itself, only once, and only after its own status query to
+Flitt confirms the order.
+**Verified:** the signature algorithm reproduces the docs' order-status example. That example was
+made with the older test merchant 1396424, so the test pins it with that id.
+**Not verified here:** live calls to pay.flitt.com (blocked in the build environment). The request and
+response handling is tested against a simulated Flitt.
+
+### D29. MCP: official SDK 2.3.0, protocol revision 2026-07-28, stateless HTTP
+**What:** Each shop is its own `MCPServer`, served with `stateless_http=True, json_response=True` and
+DNS-rebinding protection (allowed Host values), both mounted in one Starlette app. Control uses the
+SDK's `Client` per call.
+**Why:** Stateless HTTP needs no session affinity and fits a request/response gateway.
+
+### D30. The model chooses, the code signs
+**What:** The agent's `pay` tool takes only a `checkout_id` the agent created in this run and a payment
+method. The agent's code computes the cart hash and signs; extra arguments are refused. Shop data is
+returned to the model marked as untrusted. Providers: Anthropic, any OpenAI-compatible API, or a
+deterministic scripted shopper used when no API key is set (demos, e2e).
+**Why:** A hijacked model can choose badly, but it cannot sign a payload it invented (tested).
+
+### D31. Live updates: SSE as notification, the audit log as the record
+**What:** One in-process event bus; `/events` streams JSON events with ids, replays a backlog after
+`Last-Event-ID`, sends keep-alives, and drops stuck clients instead of blocking.
+**Trade-off:** Events are lost on restart; the UI then reloads state from the API.
+
+### D32. An outside anchor for the audit log, kept by the browser
+**What:** The UI remembers the newest `(seq, hash)` it has verified and checks it again later via
+`/audit/entry/{seq}`.
+**Why:** Closes D14's limit for the person watching: a rewritten or truncated chain no longer matches.
+
+### D33. How it is tested
+Unit tests per service; a full stack of real processes for end-to-end scenarios (including a "manual
+agent" for exact attack timing); a browser test that signs with WebCrypto in Chrome; and a Compose
+test that runs the real network layout and attacks it from inside the agent container.
+
+---
+
+## Known limits (stated so the jury hears them from us first)
+- The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
+- The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).
+  Read endpoints (approvals, audit, events) are open to anyone on this computer.
+- `DEMO_MODE=1` allows clearing user keys; turn it off outside a demo (D24).
+- No rate limiting on the agent API; a misbehaving agent can fill the audit log with refused requests.
+- Flitt is implemented from the documentation and tested against a simulation; the live sandbox call
+  is the first thing to try on a machine with internet (D28).

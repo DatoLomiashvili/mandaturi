@@ -1,0 +1,109 @@
+# მანდატური — one command: `docker compose up --build`, then open http://localhost:5173
+#
+# Networks (DECISIONS D2, D23):
+#   merchant  internal (no internet): shops, payment, control. The agent is NOT on it,
+#             so the agent has no route to shops or payments.
+#   agentnet  control + agent (fixed subnet). The agent needs internet for its LLM API.
+#             Control's UI API refuses the agent's fixed address; its agent API accepts only it.
+#   ui        control + web.
+# Published ports are bound to 127.0.0.1: reachable from this computer's browser, but not
+# from containers via the Docker gateway (which would hide the agent's real address).
+#
+# Every secret has a development default so the demo starts without a .env file.
+# For anything beyond a local demo: `cp .env.example .env` and set real random values.
+
+name: mandaturi
+
+x-secrets: &secrets
+  AGENT_LINK_TOKEN: ${AGENT_LINK_TOKEN:-dev-agent-link-token}
+  SHOPS_ADMIN_TOKEN: ${SHOPS_ADMIN_TOKEN:-dev-shops-admin}
+  MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:-dev-mock-gateway-secret}
+
+services:
+  control:
+    build: ./services/control
+    environment:
+      <<: *secrets
+      CONTROL_DB_PATH: /data/control.sqlite3
+      SHOPS_URL: http://shops:8001
+      MOCK_GATEWAY_URL: http://payment:8002
+      AGENT_URL: http://agent:8003
+      AGENT_IP: 172.31.250.10
+      PUBLIC_BASE_URL: http://localhost:8000
+      WEB_URL: http://localhost:5173
+      WEB_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      DEMO_MODE: ${DEMO_MODE:-1}
+      FLITT_MERCHANT_ID: ${FLITT_MERCHANT_ID:-}
+      FLITT_SECRET_KEY: ${FLITT_SECRET_KEY:-}
+    volumes:
+      - control-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"   # UI API only; the agent API (8100) is not published
+    networks:
+      merchant: {}
+      agentnet:
+        ipv4_address: 172.31.250.2
+      ui: {}
+    depends_on: [shops, payment]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  shops:
+    build: ./services/shops
+    environment:
+      SHOPS_ADMIN_TOKEN: ${SHOPS_ADMIN_TOKEN:-dev-shops-admin}
+      SHOPS_ALLOWED_HOSTS: shops:8001
+    expose: ["8001"]
+    networks: [merchant]
+
+  payment:
+    build: ./services/payment
+    environment:
+      MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:-dev-mock-gateway-secret}
+    expose: ["8002"]
+    networks: [merchant]
+
+  agent:
+    build: ./services/agent
+    environment:
+      AGENT_LINK_TOKEN: ${AGENT_LINK_TOKEN:-dev-agent-link-token}
+      CONTROL_AGENT_URL: http://control:8100
+      AGENT_LLM: ${AGENT_LLM:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    volumes:
+      - agent-data:/data
+    expose: ["8003"]
+    networks:
+      agentnet:
+        ipv4_address: 172.31.250.10
+    depends_on: [control]
+
+  web:
+    build:
+      context: ./services/web
+      args:
+        VITE_CONTROL_URL: http://localhost:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+    networks: [ui]
+    depends_on: [control]
+
+networks:
+  merchant:
+    internal: true
+  agentnet:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+  ui: {}
+
+volumes:
+  control-data: {}
+  agent-data: {}
