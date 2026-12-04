@@ -13,7 +13,11 @@ GAIA National AI Hackathon 2026, agentic payments.
 docker compose up --build
 ```
 
-Open http://localhost:5173. No `.env` is needed for the demo: every secret has a development default.
+Open http://localhost:47801. No `.env` is needed for the demo: every secret has a development default.
+
+**Ports on your computer:** only two, `47800` (control's API) and `47801` (the web UI), chosen to avoid
+common ones like 8000 or 5173. If either is taken, set `CONTROL_PORT` / `WEB_PORT` in `.env`.
+The test suites use `47810`–`47815` (change with `E2E_PORT_BASE`).
 To set your own secrets, a Flitt test merchant or an LLM key, copy `.env.example` to `.env`.
 
 Without an LLM key the agent uses a built-in scripted shopper, so the demo works offline.
@@ -39,7 +43,7 @@ With `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.env`, a real model plans the
 ## Architecture
 
 ```
- browser (user key, WebCrypto) ──► control :8000  UI API ─┐
+ browser (user key, WebCrypto) ──► control :47800 UI API ─┐
                                                          ├─ policy engine (pure decide())
  agent :8003 (agent key) ───────► control :8100  agent API┤  firewall · approvals · audit log
         │ LLM API (internet)                             │  payment adapters · SSE

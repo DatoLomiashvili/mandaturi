@@ -23,11 +23,19 @@ SERVICES = ROOT / "services"
 AGENT_IP = "127.0.0.2"
 LINK = "e2e-link-token"
 
+# Ports for local test runs, away from common ones (8000, 5173, ...). Override with E2E_PORT_BASE.
+BASE = int(os.environ.get("E2E_PORT_BASE", "47810"))
+PORTS = {"control": BASE, "shops": BASE + 1, "payment": BASE + 2, "control_agent": BASE + 3,
+         "agent": BASE + 4, "web": BASE + 5}
+UI_URL = f"http://127.0.0.1:{PORTS['control']}"
+AGENT_API_URL = f"http://127.0.0.1:{PORTS['control_agent']}"
+WEB_URL = f"http://localhost:{PORTS['web']}"
+
 URLS = {
-    "shops": "http://127.0.0.1:8001/health",
-    "payment": "http://127.0.0.1:8002/health",
-    "control": "http://127.0.0.1:8000/health",
-    "agent": "http://127.0.0.1:8003/health",
+    "shops": f"http://127.0.0.1:{PORTS['shops']}/health",
+    "payment": f"http://127.0.0.1:{PORTS['payment']}/health",
+    "control": f"{UI_URL}/health",
+    "agent": f"http://127.0.0.1:{PORTS['agent']}/health",
 }
 
 
@@ -38,13 +46,15 @@ def env_for(workdir: Path) -> dict[str, dict[str, str]]:
         "payment": common | {"MOCK_GATEWAY_SECRET": "e2e-gw", "MOCK_TIMEOUT_DELAY": "8", "MOCK_SETTLE_DELAY": "2"},
         "control": common | {
             "CONTROL_DB_PATH": str(workdir / "control.sqlite3"),
-            "SHOPS_URL": "http://127.0.0.1:8001", "SHOPS_ADMIN_TOKEN": "e2e-admin",
-            "MOCK_GATEWAY_URL": "http://127.0.0.1:8002", "MOCK_GATEWAY_SECRET": "e2e-gw",
-            "AGENT_URL": "http://127.0.0.1:8003", "AGENT_LINK_TOKEN": LINK, "AGENT_IP": AGENT_IP,
+            "SHOPS_URL": f"http://127.0.0.1:{PORTS['shops']}", "SHOPS_ADMIN_TOKEN": "e2e-admin",
+            "MOCK_GATEWAY_URL": f"http://127.0.0.1:{PORTS['payment']}", "MOCK_GATEWAY_SECRET": "e2e-gw",
+            "AGENT_URL": f"http://127.0.0.1:{PORTS['agent']}", "AGENT_LINK_TOKEN": LINK, "AGENT_IP": AGENT_IP,
+            "CONTROL_UI_PORT": str(PORTS["control"]), "CONTROL_AGENT_PORT": str(PORTS["control_agent"]),
+            "WEB_ORIGINS": WEB_URL, "WEB_URL": WEB_URL, "PUBLIC_BASE_URL": UI_URL,
             "DEMO_MODE": "1",
         },
         "agent": common | {
-            "CONTROL_AGENT_URL": "http://127.0.0.1:8100", "AGENT_LINK_TOKEN": LINK,
+            "CONTROL_AGENT_URL": AGENT_API_URL, "AGENT_LINK_TOKEN": LINK,
             "AGENT_SOURCE_ADDRESS": AGENT_IP, "AGENT_KEY_PATH": str(workdir / "agent_key.pem"),
             "AGENT_LLM": os.environ.get("E2E_AGENT_LLM", "scripted"),
             **{k: v for k, v in os.environ.items() if k.startswith(("ANTHROPIC_", "OPENAI_"))},
@@ -53,10 +63,10 @@ def env_for(workdir: Path) -> dict[str, dict[str, str]]:
 
 
 COMMANDS = {
-    "shops": ["-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port", "8001"],
-    "payment": ["-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port", "8002"],
+    "shops": ["-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port", str(PORTS["shops"])],
+    "payment": ["-m", "uvicorn", "app.server:app", "--host", "127.0.0.1", "--port", str(PORTS["payment"])],
     "control": ["-m", "app.main"],
-    "agent": ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8003"],
+    "agent": ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(PORTS["agent"])],
 }
 
 
@@ -78,7 +88,7 @@ class Stack:
         # the agent registers its key with control on start-up
         deadline = time.time() + 20
         while time.time() < deadline:
-            if httpx.get("http://127.0.0.1:8000/agents").json():
+            if httpx.get(f"{UI_URL}/agents").json():
                 return self
             time.sleep(0.3)
         raise RuntimeError("agent did not register")

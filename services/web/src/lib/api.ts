@@ -1,4 +1,4 @@
-export const CONTROL: string = import.meta.env.VITE_CONTROL_URL ?? "http://localhost:8000";
+export const CONTROL: string = import.meta.env.VITE_CONTROL_URL ?? "http://localhost:47800";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {

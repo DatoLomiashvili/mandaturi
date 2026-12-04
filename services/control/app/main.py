@@ -1,6 +1,7 @@
 """Wiring: build Control and both apps; run both servers in one process.
 
-`python -m app.main` starts the UI API on :8000 and the agent API on :8100.
+`python -m app.main` starts the UI API on :8000 and the agent API on :8100 (inside the
+container; CONTROL_UI_PORT / CONTROL_AGENT_PORT override them, e.g. for local test runs).
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 
 import uvicorn
 
@@ -45,8 +47,8 @@ async def housekeeping(control: Control, every: float = 2.0) -> None:
 
 async def serve(settings: Settings) -> None:
     control = build_control(settings)
-    ui = uvicorn.Server(uvicorn.Config(build_ui_app(control), host="0.0.0.0", port=8000, log_level="info"))
-    agent = uvicorn.Server(uvicorn.Config(build_agent_app(control), host="0.0.0.0", port=8100, log_level="info"))
+    ui = uvicorn.Server(uvicorn.Config(build_ui_app(control), host="0.0.0.0", port=int(os.environ.get("CONTROL_UI_PORT", "8000")), log_level="info"))
+    agent = uvicorn.Server(uvicorn.Config(build_agent_app(control), host="0.0.0.0", port=int(os.environ.get("CONTROL_AGENT_PORT", "8100")), log_level="info"))
     task = asyncio.create_task(housekeeping(control))
     try:
         await asyncio.gather(ui.serve(), agent.serve())

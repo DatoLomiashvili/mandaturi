@@ -14,7 +14,7 @@ from .harness import Harness
 
 AGENT_IP = "10.9.0.10"
 BROWSER_IP = "10.9.1.1"
-ORIGIN = "http://localhost:5173"
+ORIGIN = "http://localhost:47801"
 
 
 @pytest.fixture

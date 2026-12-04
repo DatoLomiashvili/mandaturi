@@ -25,10 +25,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt.algorithms import ECAlgorithm
 
-from stack import AGENT_IP, LINK
+from stack import AGENT_API_URL, AGENT_IP, LINK, UI_URL, WEB_URL
 
-UI = "http://127.0.0.1:8000"
-AGENT_API = "http://127.0.0.1:8100"
+UI = UI_URL
+AGENT_API = AGENT_API_URL
 
 
 # ====================================================================== helpers
@@ -125,7 +125,7 @@ def wait_for(fn, timeout: float = 30, interval: float = 0.3):
 
 @pytest.fixture(scope="session")
 def ui(stack) -> httpx.Client:
-    return httpx.Client(base_url=UI, timeout=30, headers={"Origin": "http://localhost:5173"})
+    return httpx.Client(base_url=UI, timeout=30, headers={"Origin": WEB_URL})
 
 
 @pytest.fixture(scope="session")

@@ -17,6 +17,9 @@ import pytest
 from test_e2e import User, jwk_of, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
+# the host ports Compose publishes (same defaults as docker-compose.yml)
+CONTROL_PORT = int(os.environ.get("CONTROL_PORT", "47800"))
+UI = f"http://127.0.0.1:{CONTROL_PORT}"
 FILES = ["-f", "docker-compose.yml", "-f", "e2e/compose.isolation.yml"]
 PROJECT = ["-p", "mandaturi-isolation"]
 
@@ -54,9 +57,9 @@ def topology():
     compose("down", "-v", check=False)
     compose("up", "-d", "--no-build")
     try:
-        wait_for(lambda: httpx.get("http://127.0.0.1:8000/health", timeout=2).status_code == 200
+        wait_for(lambda: httpx.get(f"{UI}/health", timeout=2).status_code == 200
                  if _up() else False, 60)
-        wait_for(lambda: httpx.get("http://127.0.0.1:8000/agents", timeout=2).json(), 60)
+        wait_for(lambda: httpx.get(f"{UI}/agents", timeout=2).json(), 60)
         yield
     finally:
         logs = compose("logs", "--no-color", check=False).stdout
@@ -66,7 +69,7 @@ def topology():
 
 def _up() -> bool:
     try:
-        httpx.get("http://127.0.0.1:8000/health", timeout=2)
+        httpx.get(f"{UI}/health", timeout=2)
         return True
     except httpx.HTTPError:
         return False
@@ -83,12 +86,13 @@ def test_agent_cannot_use_user_api_even_via_gateway(topology):
                    "except Exception as e: print(getattr(e, 'code', type(e).__name__))")
     assert out == "403"
     # the published port is bound to 127.0.0.1 on the host: not reachable through the gateway
-    assert probe("172.31.250.1", 8000).startswith("BLOCKED")
+    assert probe("172.31.250.1", CONTROL_PORT).startswith("BLOCKED")
 
 
 def test_agent_api_not_published_to_host(topology):
-    with pytest.raises(httpx.HTTPError):
-        httpx.get("http://127.0.0.1:8100/health", timeout=2)
+    # only the UI API's port is published; asking Compose avoids probing ports on this machine
+    assert compose("port", "control", "8100", check=False).returncode != 0
+    assert compose("port", "control", "8000").stdout.strip() == f"127.0.0.1:{CONTROL_PORT}"
 
 
 def test_merchant_network_has_no_internet(topology):
@@ -103,7 +107,7 @@ def test_merchant_network_has_no_internet(topology):
 
 
 def test_full_purchase_through_the_containers(topology):
-    ui = httpx.Client(base_url="http://127.0.0.1:8000", headers={"Origin": "http://localhost:5173"}, timeout=30)
+    ui = httpx.Client(base_url=UI, headers={"Origin": "http://localhost:47801"}, timeout=30)
     user = User()
     assert ui.post(f"/users/{user.user_id}/keys", json={"jwk": jwk_of(user.key)}).status_code == 200
     agent_jwk = ui.get("/agents").json()[0]["jwk"]

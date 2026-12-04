@@ -15,6 +15,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from stack import PORTS, UI_URL, WEB_URL
+
 pw = pytest.importorskip("playwright.sync_api")
 
 WEB = Path(__file__).resolve().parents[1] / "services" / "web"
@@ -24,25 +26,25 @@ CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 
 @pytest.fixture(scope="module")
 def web(stack):
-    env = os.environ | {"VITE_CONTROL_URL": "http://localhost:8000"}
+    env = os.environ | {"VITE_CONTROL_URL": UI_URL.replace("127.0.0.1", "localhost")}
     subprocess.run(["npm", "run", "build"], cwd=WEB, env=env, check=True, capture_output=True)
-    proc = subprocess.Popen(["npx", "vite", "preview", "--port", "5173", "--strictPort"], cwd=WEB, env=env,
+    proc = subprocess.Popen(["npx", "vite", "preview", "--port", str(PORTS["web"]), "--strictPort"], cwd=WEB, env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.time() + 30
     while time.time() < deadline:
         try:
-            if httpx.get("http://localhost:5173", timeout=1).status_code == 200:
+            if httpx.get(WEB_URL, timeout=1).status_code == 200:
                 break
         except httpx.HTTPError:
             time.sleep(0.3)
-    yield "http://localhost:5173"
+    yield WEB_URL
     os.killpg(proc.pid, 15)
 
 
 @pytest.mark.skipif(CHROME is None, reason="no Chrome available")
 def test_user_signs_mandate_approves_and_revokes_in_browser(web, stack):
     # a fresh user for this browser: clear keys registered by earlier API tests (demo endpoint)
-    httpx.post("http://localhost:8000/demo/reset-keys", json={}, headers={"Origin": "http://localhost:5173"})
+    httpx.post(f"{UI_URL}/demo/reset-keys", json={}, headers={"Origin": WEB_URL})
     SHOTS.mkdir(exist_ok=True)
     errors: list[str] = []
     with pw.sync_playwright() as p:
@@ -83,7 +85,7 @@ def test_user_signs_mandate_approves_and_revokes_in_browser(web, stack):
         mobile.screenshot(path=SHOTS / "05-mobile.png", full_page=True)
         browser.close()
 
-    mandates = httpx.get("http://localhost:8000/mandates").json()
+    mandates = httpx.get(f"{UI_URL}/mandates").json()
     latest = next(m for m in mandates if "ბრაუზერის ტესტი" in m["claims"]["task"])
     assert latest["status"] == "revoked" and latest["paid"] > 0
     assert not [e for e in errors if "favicon" not in e], errors

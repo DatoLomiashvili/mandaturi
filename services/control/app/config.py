@@ -21,9 +21,9 @@ class Settings:
     flitt_merchant_id: str = ""
     flitt_secret_key: str = ""
     flitt_base_url: str = "https://pay.flitt.com"
-    public_base_url: str = "http://localhost:8000"
-    web_url: str = "http://localhost:5173"
-    web_origins: list[str] = field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+    public_base_url: str = "http://localhost:47800"
+    web_url: str = "http://localhost:47801"
+    web_origins: list[str] = field(default_factory=lambda: ["http://localhost:47801", "http://127.0.0.1:47801"])
     agent_url: str = "http://agent:8003"
     agent_link_token: str = "dev-agent-link-token"
     agent_ip: str = ""  # if set: the UI API refuses this address, the agent API accepts only it

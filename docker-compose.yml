@@ -1,4 +1,7 @@
-# მანდატური — one command: `docker compose up --build`, then open http://localhost:5173
+# მანდატური — one command: `docker compose up --build`, then open http://localhost:47801
+#
+# Ports on your computer: CONTROL_PORT (default 47800) and WEB_PORT (default 47801).
+# If either is taken, set another value in .env. Ports inside containers never clash.
 #
 # Networks (DECISIONS D2, D23):
 #   merchant  internal (no internet): shops, payment, control. The agent is NOT on it,
@@ -29,16 +32,16 @@ services:
       MOCK_GATEWAY_URL: http://payment:8002
       AGENT_URL: http://agent:8003
       AGENT_IP: 172.31.250.10
-      PUBLIC_BASE_URL: http://localhost:8000
-      WEB_URL: http://localhost:5173
-      WEB_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      PUBLIC_BASE_URL: http://localhost:${CONTROL_PORT:-47800}
+      WEB_URL: http://localhost:${WEB_PORT:-47801}
+      WEB_ORIGINS: http://localhost:${WEB_PORT:-47801},http://127.0.0.1:${WEB_PORT:-47801}
       DEMO_MODE: ${DEMO_MODE:-1}
       FLITT_MERCHANT_ID: ${FLITT_MERCHANT_ID:-}
       FLITT_SECRET_KEY: ${FLITT_SECRET_KEY:-}
     volumes:
       - control-data:/data
     ports:
-      - "127.0.0.1:8000:8000"   # UI API only; the agent API (8100) is not published
+      - "127.0.0.1:${CONTROL_PORT:-47800}:8000"   # UI API only; the agent API (8100) is not published
     networks:
       merchant: {}
       agentnet:
@@ -89,9 +92,9 @@ services:
     build:
       context: ./services/web
       args:
-        VITE_CONTROL_URL: http://localhost:8000
+        VITE_CONTROL_URL: http://localhost:${CONTROL_PORT:-47800}
     ports:
-      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:${WEB_PORT:-47801}:5173"
     networks: [ui]
     depends_on: [control]
 

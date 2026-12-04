@@ -156,8 +156,8 @@ checked first, so an expired mandate still reports `mandate_expired`.
 approval for one cart cannot be reused for another.
 
 ### D23. Two APIs and a network guard
-**What:** Control serves the UI API on :8000 (published, bound to 127.0.0.1) and the agent API on
-:8100 (agent network only). With `AGENT_IP` set, the UI API refuses the agent's fixed address and the
+**What:** Control serves the UI API on :8000 inside the container (published to the host as
+127.0.0.1:47800 by default) and the agent API on :8100 (agent network only, never published). With `AGENT_IP` set, the UI API refuses the agent's fixed address and the
 agent API accepts only it (plus a shared bearer token).
 **Why:** Even a fully compromised agent cannot reach "register a key" or "approve".
 **Found in an attack pass:** ports published on all interfaces are reachable from containers through
@@ -243,6 +243,11 @@ deterministic scripted shopper used when no API key is set (demos, e2e).
 Unit tests per service; a full stack of real processes for end-to-end scenarios (including a "manual
 agent" for exact attack timing); a browser test that signs with WebCrypto in Chrome; and a Compose
 test that runs the real network layout and attacks it from inside the agent container.
+
+### D34. Host ports are uncommon and configurable
+**What:** Only two ports are published on the host, 47800 (UI API) and 47801 (web), set by
+`CONTROL_PORT` / `WEB_PORT`; tests use 47810–47815. Container-internal ports are unchanged.
+**Why:** 8000 and 5173 are often taken by other projects on a developer's machine.
 
 ---
 
