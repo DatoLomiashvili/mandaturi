@@ -29,6 +29,20 @@ The `mcp` service exposes the agent's tools as an MCP server on `http://localhos
 (change with `MCP_PORT`). Your Claude then shops for real: it searches, asks you about sizes, and
 asks your bank for a permission, which you approve on the bank side of the page.
 
+**Real shops.** Claude searches the web itself. When it wants a product, it gives Mandaturi the
+product page's link; Mandaturi opens that page and reads the shop's own product data (name, price,
+availability), and that is what you approve. Supported: zoommer.ge, alta.ge, ee.ge (electronics),
+extra.ge, mymarket.ge (marketplaces), europroduct.ge (groceries). Each one's robots rules allow
+automated access to product pages; nothing else is opened (no search pages, carts or accounts).
+**Orders are simulated:** nothing is bought at the shop, the price is read again right before paying,
+and the money goes to the test bank.
+
+**Test shops.** "პროფილი → მაღაზიები" switches Mandaturi's own five invented shops on, next to the
+real ones. Some of their products carry instructions for the AI (Georgian, English, Russian, hidden
+characters, HTML comments, base64); Claude's search goes through the firewall, which removes them.
+The built-in scripted agent (`#/new/<request>`, no Claude) shops only in the test shops, so switch
+them on for it.
+
 Claude Code:
 
 ```bash
@@ -99,6 +113,7 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
 | payment | `services/payment` | Mock bank with TBC E-Commerce's paths and fields: access token, create, callback, status, cancel (refund). Test tokens: `tok_ok`, `tok_declined`, `tok_timeout`, `tok_expired` |
 | agent | `services/agent` | Tool-calling loop; its only tools are control's agent API |
 | mcp | `services/agent` (`app/mcp_server.py`) | The same tools as an MCP server, so your own Claude can be the agent |
+| realshops | `services/realshops` | Reads real Georgian shops' product pages by link (schema.org data); simulated carts at live prices |
 | web | `services/web` | React UI: sign, watch, approve, revoke, inspect |
 
 Every design choice, with its reason and trade-off: **[DECISIONS.md](DECISIONS.md)**.
@@ -152,7 +167,8 @@ the stack is up, because their fixed addresses on the agent network are already 
 | Mandate format | Imitates AP2 v0.2 open/closed mandates with plain JWTs (not SD-JWT); `allowed_categories` / `any_category`, `credit_requires_human` and revocation are our extensions |
 | Policy engine, firewall, approvals, audit log | **Real**: they decide on real signatures, real carts and real amounts |
 | Network isolation | **Real** Docker networks; attacked from inside the agent container in tests |
-| Shops | **Mock**: five invented Georgian shops, JSON catalogs served over real MCP (SDK 2.3.0) |
+| Shops, real | **Real data, simulated orders**: six Georgian shops read live from their public product pages; carts and payment are simulated |
+| Shops, test | **Mock**: five invented Georgian shops with hostile products, JSON catalogs served over real MCP (SDK 2.3.0); on with the demo switch |
 | Payment, default | **Mock** bank that copies TBC E-Commerce's paths, fields and callback behaviour (the callback carries only the payment id; control then asks for the status). No real money, no card data. Not TBC's API: `test_token` in place of a saved card, `Idempotency-Key`, lookup by our order id, and the statuses `Refunded` / `PartiallyRefunded` are our additions |
 | Refunds | **Real** logic against the mock bank: signed by the user's key, sent as TBC's cancel, full or partial, returned to the mandate's budget only when the bank confirms. The shops are not told (they have no orders) |
 | Payment, Flitt | **Test mode** only (public test merchant 1549901 is enforced in code). Implemented from Flitt's docs and tested against a simulation; the live sandbox call has not been made from the build environment |

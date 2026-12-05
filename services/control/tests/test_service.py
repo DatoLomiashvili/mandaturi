@@ -789,3 +789,31 @@ async def test_the_buyer_can_refuse_and_the_assistant_can_look_before_any_permis
     assert h.control.deny_permission_request(req["request_id"])["status"] == "denied"
     assert [p["sku"] for p in await h.control.search(None, "რვეული", None, None)] == ["st-7"]
     assert (await h.control.get_product(None, "tsignebi", "bk-101"))["title"] == "ვეფხისტყაოსანი"
+
+
+# ---------------------------------------------------------------- real shops by link, and the test-catalog switch
+
+HUB = "https://zoommer.ge/en/it/anker-hub-p55835"
+
+
+async def test_search_covers_the_test_shops_only_while_the_switch_is_on(h):
+    assert [p["sku"] for p in await h.control.search(None, "რვეული", None, None)] == ["st-7"]
+    h.control.set_test_catalogs(False)
+    assert await h.control.search(None, "რვეული", None, None) == []  # real shops are found on the web
+    assert ("zoommer", "search") not in h.shops.calls
+    assert "test_catalogs_switched" in audit_actions(h)
+
+
+async def test_a_real_product_is_read_from_its_page_and_bought_like_any_other(h):
+    _, kid = await claude(h)
+    with pytest.raises(ControlError) as err:
+        await h.control.lookup_url("https://some-other-shop.ge/x")
+    assert err.value.code == "shop_not_supported"
+    with pytest.raises(ControlError) as err:  # a hostile real page is caught like a test one
+        await h.control.lookup_url("https://zoommer.ge/en/x/sneaky-p1")
+    assert err.value.code == "product_quarantined"
+    seen = await h.control.lookup_url(HUB + "?utm_source=x")
+    assert (seen["merchant"], seen["title"], seen["unit_price"], seen["link"]) == ("zoommer", "Anker USB-C Hub 5-in-1", 8_900, HUB)
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "usb hub", "items": [{"url": HUB}]}, builtin=False)
+    assert req["items"][0] | {} == req["items"][0] and req["items"][0]["link"] == HUB and req["total"] == 8_900

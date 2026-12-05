@@ -443,6 +443,26 @@ the shortlist it drew from `/shopping/options` are removed from the UI.
 broad permission by hand, which the built-in scripted agent then carries out. `/shopping/options` and
 `POST /permission-requests` stay in the API (tested), unused by the page.
 
+### D49. Real shops by link; the test shops behind a switch
+**Why:** invented shops made the demo feel fake. With the buyer's own Claude as the agent, finding
+products is its job: it searches the web. Mandaturi's job is to check what it picked.
+**What:** `services/realshops` opens a product page Claude links to and reads the shop's own
+schema.org Product data (name, price, availability). Six shops: zoommer.ge, alta.ge, ee.ge, extra.ge,
+mymarket.ge, europroduct.ge. Their robots rules allow automated access to product pages (checked
+2026-12-05; ee.ge asks for 5 s between requests, which is kept). Search pages, carts and accounts are
+never opened. Megatechnica was left out (its structured price differs from the price it shows); alta.ge
+puts 1 ₾ on unpriced items, so prices under a per-shop minimum are refused. What the buyer signs is
+control's reading, not Claude's. Carts are simulated at the live price, which is read again right before
+paying (a change blocks it: `cart_changed`). Categories come from the shop's own words; what fits none is
+"other", a new category. The service is the one merchant-side container with internet access.
+**The switch:** the five test shops (with their hostile products) are searchable only when switched on
+in the profile; real shops are never searched by Mandaturi. `TEST_CATALOGS=1` turns it on by default
+(the e2e tests do).
+**Limits:** what Claude reads on the open web does not pass Mandaturi's firewall; Mandaturi bounds what
+it can pay for, not what it reads. Variants (sizes) on real shops are not modelled: Claude links the
+exact variant's page or asks. Pages are read without the shops' agreement, politely and rarely, for a
+demo; a real deployment would use the shops' feeds or an agreement.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

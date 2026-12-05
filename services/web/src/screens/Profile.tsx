@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, CheckCircle, HourglassMedium, Key, Prohibit, Sparkle, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
 import { loadLimits, saveLimits, type Limits } from "../lib/demo";
 import { Card, Label, Screen, TopBar } from "../components/ui";
 import { api } from "../lib/api";
 import type { ControlState, Signer } from "../lib/hooks";
-import { MERCHANTS } from "../lib/text";
+import { MERCHANTS, TEST_SHOPS } from "../lib/text";
 
 /** What the assistant may do without asking you each time. Set once, here in the bank app. */
 function AssistantLimits() {
@@ -50,6 +50,45 @@ function AssistantLimits() {
         </label>
       </div>
       <p className="mt-3 text-xs text-faint">{saved ? "შენახულია. " : ""}ამით ივსება ნებართვის მოთხოვნა, როცა ასისტენტს არჩევანს ანდობ; ყოველ მოთხოვნაზე შეცვლა შეგიძლია.</p>
+    </Card>
+  );
+}
+
+/** Which shops the assistant can find: real ones only, or real ones plus our test shops. */
+function TestCatalogs() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.get<{ test_catalogs: boolean }>("/config").then((c) => setOn(c.test_catalogs)).catch(() => setOn(null));
+  }, []);
+  async function set(next: boolean) {
+    setError(null);
+    try {
+      setOn((await api.put<{ test_catalogs: boolean }>("/demo/test-catalogs", { on: next })).test_catalogs);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const option = (value: boolean, title: string, hint: string) => (
+    <button onClick={() => set(value)} aria-pressed={on === value}
+            className={`flex w-full items-start gap-3 rounded-xl border-2 px-3 py-2.5 text-left ${on === value ? "border-ink bg-paper" : "border-transparent bg-stone hover:border-line"}`}>
+      <span className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${on === value ? "border-ink bg-ink text-white" : "border-line"}`} aria-hidden>
+        {on === value && <Check size={12} weight="bold" />}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-[14px] font-semibold">{title}</span>
+        <span className="block text-xs text-muted">{hint}</span>
+      </span>
+    </button>
+  );
+  return (
+    <Card>
+      <Label>მაღაზიები, სადაც ასისტენტი ეძებს</Label>
+      <div className="mt-2 space-y-1.5">
+        {option(false, "მხოლოდ ნამდვილი მაღაზიები", "ზუმერი, ალტა, ელიტ ელექტრონიკსი, ექსტრა, მაიმარკეტი, ევროპროდუქტი. ყიდვა სიმულირებულია.")}
+        {option(true, "ნამდვილი + სატესტო მაღაზიები", "ემატება ჩვენი 5 მაღაზია, სადაც ზოგ პროდუქტში AI-სთვის ბრძანებაა ჩამალული: ნახე, როგორ იჭერს ფაირვოლი.")}
+      </div>
+      {error && <p className="mt-2 text-xs text-block-text">{error}</p>}
     </Card>
   );
 }
@@ -121,6 +160,8 @@ export function Profile({ s, signer, keyState, resetKeys }: {
           <p className="text-xs text-muted">აქედან ამოწმებ, როგორ იქცევა მანდატური, როცა რამე ისე არ მიდის.</p>
         </div>
 
+        <TestCatalogs />
+
         <Card>
           <Label>სატესტო ბარათი: რას უპასუხებს ბანკი</Label>
           <div className="mt-2 space-y-1.5">
@@ -161,7 +202,7 @@ export function Profile({ s, signer, keyState, resetKeys }: {
           <form onSubmit={changePrice} className="mt-3 grid grid-cols-2 gap-2">
             <label className="col-span-2 text-xs text-muted">მაღაზია
               <select value={merchant} onChange={(e) => setMerchant(e.target.value)} className={`${field} mt-1`}>
-                {Object.entries(MERCHANTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                {TEST_SHOPS.map((k) => <option key={k} value={k}>{MERCHANTS[k]}</option>)}
               </select>
             </label>
             <label className="text-xs text-muted">პროდუქტის კოდი

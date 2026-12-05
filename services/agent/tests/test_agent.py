@@ -324,7 +324,7 @@ async def test_mcp_server_offers_the_agent_tools_and_signs_only_carts_control_re
     client = ControlClient("http://control:8100", "t", transport=httpx.MockTransport(handler))
     server = build_server({"MCP_AGENT_KEY_PATH": str(tmp_path / "k.pem")}, control=client)
     names = {t.name for t in await server.list_tools()}
-    assert names == {"search_products", "get_product", "request_purchase_permission", "request_open_permission",
+    assert names == {"search_products", "lookup_product", "get_product", "request_purchase_permission", "request_open_permission",
                      "check_permission", "create_checkout", "pay", "wait_for_payment", "post_update"}
 
     async def call(tool, **args):

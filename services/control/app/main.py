@@ -30,7 +30,9 @@ def build_control(settings: Settings, **overrides) -> Control:
     audit = AuditLog(db)
     store = Store(db)
     shops = overrides.pop("shops", None) or McpShopGateway(settings.shops_url, settings.merchants,
-                                                           settings.shops_admin_token)
+                                                           settings.shops_admin_token,
+                                                           real_url=settings.realshops_url,
+                                                           real_merchants=list(settings.real_shop_hosts))
     return Control(settings=settings, db=db, audit=audit, store=store, shops=shops, events=EventBus(store), **overrides)
 
 

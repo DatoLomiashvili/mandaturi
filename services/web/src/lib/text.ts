@@ -32,6 +32,7 @@ export const CATEGORIES: Record<string, string> = {
   sports: "სპორტი",
   clothing: "ტანსაცმელი",
   shoes: "ფეხსაცმელი",
+  other: "სხვა",
 };
 
 export const CATEGORY_GROUPS: { name: string; ids: string[] }[] = [
@@ -40,6 +41,7 @@ export const CATEGORY_GROUPS: { name: string; ids: string[] }[] = [
   { name: "სახლი", ids: ["kitchen", "home", "furniture", "tools"] },
   { name: "მარკეტი", ids: ["groceries", "drinks", "hygiene", "cleaning"] },
   { name: "სპორტი და ტანსაცმელი", ids: ["sports", "clothing", "shoes"] },
+  { name: "სხვა", ids: ["other"] },
 ];
 
 export const MERCHANTS: Record<string, string> = {
@@ -48,7 +50,17 @@ export const MERCHANTS: Record<string, string> = {
   sakhli: "სახლის მაღაზია",
   marketi: "სუპერმარკეტი",
   sporti: "სპორტის მაღაზია",
+  // real shops, read-only (services/realshops); orders are simulated
+  zoommer: "ზუმერი",
+  alta: "ალტა",
+  ee: "ელიტ ელექტრონიკსი",
+  extra: "ექსტრა",
+  mymarket: "მაიმარკეტი",
+  europroduct: "ევროპროდუქტი",
 };
+
+/** The invented test shops (hostile products inside); everything else is a real shop. */
+export const TEST_SHOPS = ["tsignebi", "teqnika", "sakhli", "marketi", "sporti"];
 
 /** "100 ლარამდე", "100₾", "100 lari" in the request -> 100. Only a hint for the budget field. */
 export function amountInText(text: string): number | null {

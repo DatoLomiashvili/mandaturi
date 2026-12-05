@@ -56,6 +56,9 @@ class Harness:
         self.control = build_control(settings, shops=self.shops, clock=self.clock,
                                      payment_transport=self.gateway.transport(),
                                      agent_transport=httpx.MockTransport(agent_handler))
+        # most tests search the test shops: switch the test catalogs on (as the demo switch does)
+        with self.control.db.transaction():
+            self.control.store.set_setting("test_catalogs", True)
 
     # ---------------------------------------------------------------- setup
 

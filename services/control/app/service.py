@@ -21,6 +21,7 @@ import asyncio
 import json
 import secrets
 import time
+from urllib.parse import urlsplit
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -242,6 +243,47 @@ class Control:
             asyncio.get_running_loop().create_task(self._dispatch_to_agent(mandate.mandate_id))
         return self.mandate_view(mandate.mandate_id)
 
+    # ================================================================ shops: real ones, and the test catalogs
+
+    def test_catalogs_on(self) -> bool:
+        return bool(self.store.get_setting("test_catalogs", self.settings.test_catalogs_default))
+
+    def searchable_merchants(self) -> list[str]:
+        """Real shops are not searched here (the assistant searches the web and gives a link); the
+        test shops, with their hostile products, only while the demo switch is on."""
+        return list(getattr(self.shops, "test_merchants", self.shops.merchants)) if self.test_catalogs_on() else []
+
+    def set_test_catalogs(self, on: bool) -> dict:
+        with self.db.transaction():
+            self.store.set_setting("test_catalogs", bool(on))
+            self._audit("user", "test_catalogs_switched", ref=f"on:{bool(on)}")
+        self._emit("demo", text="სატესტო კატალოგები " + ("ჩაირთო" if on else "გამოირთო"), test_catalogs=bool(on))
+        return {"test_catalogs": bool(on)}
+
+    def real_merchant_for(self, url: str) -> str:
+        host = (urlsplit(url.strip()).hostname or "").lower().removeprefix("www.")
+        for merchant, shop_host in self.settings.real_shop_hosts.items():
+            if host == shop_host and merchant in getattr(self.shops, "real_merchants", []):
+                return merchant
+        shops = ", ".join(self.settings.real_shop_hosts.values())
+        raise ControlError(400, "shop_not_supported", f"ამ მაღაზიას მანდატური ჯერ ვერ კითხულობს. შეუძლია: {shops}.")
+
+    async def lookup_url(self, url: str) -> dict:
+        """Read a real shop's product page, through the firewall. The assistant found the link on the
+        web; what counts is what the shop's own page says, as read here."""
+        merchant = self.real_merchant_for(url)
+        try:
+            raw = await self.shops.lookup(merchant, url)
+        except ShopError as exc:
+            raise ControlError(422, "product_unreadable", str(exc)[:300]) from exc
+        result = firewall.check_product(merchant, raw)
+        if isinstance(result, Quarantined):
+            self._quarantine(result, "lookup")
+            raise ControlError(422, "product_quarantined", "ამ გვერდზე AI-სთვის განკუთვნილი ტექსტია: ფაირვოლმა დაბლოკა.")
+        if not result.link or self.real_merchant_for(result.link) != merchant:
+            raise ControlError(422, "product_unreadable", "the shop's page did not come back as itself")
+        return result.model_dump()
+
     # ================================================================ permission requests
 
     async def create_permission_request(self, body: dict[str, Any], builtin: bool) -> dict:
@@ -262,6 +304,11 @@ class Control:
                 raise ControlError(400, "invalid_items", "ჩამოთვალე, რა უნდა იყიდოს.")
             checked = []
             for it in items:
+                if it.get("url"):  # a real shop's product, found on the web by the assistant
+                    found = await self.lookup_url(it["url"])
+                    it = it | {"merchant": found["merchant"], "sku": found["sku"]}
+                if not it.get("merchant") or not it.get("sku"):
+                    raise ControlError(400, "invalid_items", "პროდუქტი მიუთითე ბმულით, ან მაღაზიით და კოდით.")
                 if it["merchant"] not in self.shops.merchants:
                     raise ControlError(400, "unknown_merchant", f"ასეთი მაღაზია არ არის: {it['merchant']}.")
                 try:
@@ -280,9 +327,11 @@ class Control:
                                            f"{product.title}: ჯერ მომხმარებელს ჰკითხე {name} ({', '.join(values)}).")
                 if set(options) - set(variants):
                     raise ControlError(422, "invalid_items", f"{product.title}: ასეთი არჩევანი არ აქვს.")
+                if product.stock <= 0:
+                    raise ControlError(422, "out_of_stock", f"{product.title}: მაღაზიაში ახლა არ არის.")
                 checked.append({"merchant": product.merchant, "sku": product.sku, "title": product.title,
                                 "category": product.category, "unit_price": product.unit_price,
-                                "quantity": it.get("quantity", 1), "options": options})
+                                "quantity": it.get("quantity", 1), "options": options, "link": product.link})
             total = sum(i["unit_price"] * i["quantity"] for i in checked)
             target = body.get("wait_for_price")
             if target is not None and (len(checked) != 1 or target >= checked[0]["unit_price"]):
@@ -420,9 +469,10 @@ class Control:
                      limit: int = 10) -> list[dict]:
         if mandate_id:
             self._active_mandate(mandate_id)
-        merchants = [merchant] if merchant else list(self.shops.merchants)
         if merchant and merchant not in self.shops.merchants:
             raise ControlError(404, "unknown_merchant")
+        searchable = self.searchable_merchants()
+        merchants = [m for m in ([merchant] if merchant else searchable) if m in searchable]
         limit = max(1, min(limit, 20))
 
         async def one(m: str) -> tuple[str, Any]:
@@ -461,7 +511,7 @@ class Control:
         task = task[:500]
         search_words = taxonomy.words(task)
         named = taxonomy.categories_named(task)
-        merchants = list(self.shops.merchants)
+        merchants = self.searchable_merchants()
 
         async def one(m: str, word: str | None, category: str | None) -> tuple[str, Any]:
             try:
@@ -512,7 +562,7 @@ class Control:
         """
         task = task[:500]
         named = taxonomy.categories_named(task)
-        merchants = list(self.shops.merchants)
+        merchants = self.searchable_merchants()
 
         async def one(m: str, word: str | None, category: str | None) -> tuple[str, Any]:
             try:

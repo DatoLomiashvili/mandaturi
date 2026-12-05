@@ -54,7 +54,7 @@ def env_for(workdir: Path) -> dict[str, dict[str, str]]:
             "AGENT_URL": f"http://127.0.0.1:{PORTS['agent']}", "AGENT_LINK_TOKEN": LINK, "AGENT_IP": AGENT_IP,
             "CONTROL_UI_PORT": str(PORTS["control"]), "CONTROL_AGENT_PORT": str(PORTS["control_agent"]),
             "WEB_ORIGINS": WEB_URL, "WEB_URL": WEB_URL, "PUBLIC_BASE_URL": UI_URL,
-            "DEMO_MODE": "1",
+            "DEMO_MODE": "1", "TEST_CATALOGS": "1",  # these tests shop in the test catalogs
         },
         "agent": common | {
             "CONTROL_AGENT_URL": AGENT_API_URL, "AGENT_LINK_TOKEN": LINK,

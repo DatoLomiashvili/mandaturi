@@ -10,6 +10,7 @@ export type RequestItem = {
   unit_price: number;
   quantity: number;
   options: Record<string, string>;
+  link?: string | null; // a real shop's product page
 };
 
 /** An assistant's permission request, kept by control. Titles and prices were looked up by control. */

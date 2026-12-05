@@ -46,8 +46,11 @@ class MandateIn(_In):
 
 
 class RequestItemIn(_In):
-    merchant: Id
-    sku: Id
+    """A test shop's product by merchant and sku, or a real shop's product by its page link."""
+
+    merchant: Id | None = None
+    sku: Id | None = None
+    url: Annotated[str, StringConstraints(min_length=10, max_length=500)] | None = None
     quantity: Annotated[int, Field(strict=True, ge=1, le=20)] = 1
     options: dict[str, str] = Field(default_factory=dict, max_length=5)
 
@@ -66,6 +69,14 @@ class PermissionRequestIn(_In):
     auto_limit: Annotated[int, Field(strict=True, ge=0, le=10_000_000)] | None = None
     categories: Annotated[list[Id], Field(max_length=20)] = Field(default_factory=list)
     merchants: Annotated[list[Id], Field(max_length=10)] = Field(default_factory=list)
+
+
+class LookupIn(_In):
+    url: Annotated[str, StringConstraints(min_length=10, max_length=500)]
+
+
+class SwitchIn(_In):
+    on: bool
 
 
 class CallbackIn(BaseModel):
@@ -180,7 +191,10 @@ def build_ui_app(control: Control) -> FastAPI:
     @app.get("/config")
     def config() -> dict:
         return {"merchants": control.shops.merchants, "demo_mode": s.demo_mode,
-                "flitt_enabled": s.flitt_enabled}
+                "flitt_enabled": s.flitt_enabled,
+                "test_merchants": list(getattr(control.shops, "test_merchants", control.shops.merchants)),
+                "real_shops": {m: h for m, h in s.real_shop_hosts.items() if m in getattr(control.shops, "real_merchants", [])},
+                "test_catalogs": control.test_catalogs_on()}
 
     # ---- keys and agents
     @app.post("/users/{user_id}/keys")
@@ -327,6 +341,12 @@ def build_ui_app(control: Control) -> FastAPI:
         control.events.publish("demo", text=f"{body.merchant}/{body.sku}: ფასი შეიცვალა", **body.model_dump())
         return {"ok": True}
 
+    @app.put("/demo/test-catalogs")
+    def demo_test_catalogs(body: SwitchIn) -> dict:
+        if not s.demo_mode:
+            raise ControlError(404, "not_found")
+        return control.set_test_catalogs(body.on)
+
     @app.post("/demo/reset-keys")
     def demo_reset_keys() -> dict:
         if not s.demo_mode:
@@ -385,6 +405,10 @@ def build_agent_app(control: Control) -> FastAPI:
     @app.get("/agent/v1/permission-requests/{request_id}")
     def agent_permission_status(request_id: str) -> dict:
         return control.permission_request_view(request_id)
+
+    @app.post("/agent/v1/lookup")
+    async def agent_lookup(body: LookupIn) -> dict:
+        return {"product": await control.lookup_url(body.url)}
 
     @app.post("/agent/v1/product")
     async def product(body: ProductIn) -> dict:

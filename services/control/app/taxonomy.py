@@ -22,5 +22,5 @@ LABELS: dict[str, str] = {
     "accessories": "აქსესუარები", "appliances": "საყოფაცხოვრებო ტექნიკა", "kitchen": "სამზარეულო",
     "home": "სახლის ნივთები", "furniture": "ავეჯი", "tools": "ხელსაწყოები", "groceries": "სურსათი",
     "drinks": "სასმელები", "hygiene": "ჰიგიენა", "cleaning": "დასუფთავება", "sports": "სპორტი",
-    "clothing": "ტანსაცმელი", "shoes": "ფეხსაცმელი",
+    "clothing": "ტანსაცმელი", "shoes": "ფეხსაცმელი", "other": "სხვა",
 }

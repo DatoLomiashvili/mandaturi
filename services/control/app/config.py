@@ -14,7 +14,14 @@ def _list(value: str) -> list[str]:
 class Settings:
     db_path: str = ":memory:"
     shops_url: str = "http://shops:8001"
+    # the test shops: invented catalogs with hostile products, searchable when switched on
     merchants: list[str] = field(default_factory=lambda: ["tsignebi", "teqnika", "sakhli", "marketi", "sporti"])
+    test_catalogs_default: bool = False  # the demo switch's position until someone flips it
+    # real Georgian shops, read-only through services/realshops (empty url: none)
+    realshops_url: str = ""
+    real_shop_hosts: dict[str, str] = field(default_factory=lambda: {
+        "zoommer": "zoommer.ge", "alta": "alta.ge", "ee": "ee.ge", "extra": "extra.ge",
+        "mymarket": "mymarket.ge", "europroduct": "europroduct.ge"})
     shops_admin_token: str = "dev-shops-admin"
     mock_gateway_url: str = "http://payment:8002"
     mock_gateway_secret: str = "dev-mock-gateway-secret"
@@ -50,6 +57,8 @@ class Settings:
         return cls(
             db_path=e("CONTROL_DB_PATH", d.db_path),
             shops_url=e("SHOPS_URL", d.shops_url),
+            realshops_url=e("REALSHOPS_URL", d.realshops_url),
+            test_catalogs_default=e("TEST_CATALOGS", "0") == "1",
             merchants=_list(e("MERCHANTS", ",".join(d.merchants))),
             shops_admin_token=e("SHOPS_ADMIN_TOKEN", d.shops_admin_token),
             mock_gateway_url=e("MOCK_GATEWAY_URL", d.mock_gateway_url),

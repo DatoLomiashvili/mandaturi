@@ -24,6 +24,7 @@ class ShopGateway(Protocol):
     async def get_product(self, merchant: str, sku: str) -> Any: ...
     async def create_checkout(self, merchant: str, items: list[dict[str, Any]]) -> Any: ...
     async def get_checkout(self, merchant: str, checkout_id: str) -> Any: ...
+    async def lookup(self, merchant: str, url: str) -> Any: ...
     async def admin_set_price(self, merchant: str, sku: str, unit_price: int) -> None: ...
     async def admin_reset(self) -> None: ...
 
@@ -43,21 +44,28 @@ def _unwrap(result: Any) -> Any:
             raise ShopError("shop response is not JSON") from exc
     if isinstance(data, dict) and set(data) == {"result"}:
         data = data["result"]
+    if isinstance(data, dict) and set(data) == {"error"}:  # a real shop's page could not be read
+        raise ShopError(str(data["error"])[:300])
     return data
 
 
 class McpShopGateway:
-    def __init__(self, base_url: str, merchants: list[str], admin_token: str, timeout: float = 10.0) -> None:
+    def __init__(self, base_url: str, merchants: list[str], admin_token: str, timeout: float = 10.0,
+                 real_url: str = "", real_merchants: list[str] | None = None) -> None:
         self.base_url = base_url.rstrip("/")
-        self.merchants = merchants
+        self.test_merchants = list(merchants)
+        self.real_merchants = list(real_merchants or []) if real_url else []
+        self.merchants = self.test_merchants + self.real_merchants
+        self.real_url = real_url.rstrip("/")
         self.admin_token = admin_token
         self.timeout = timeout
 
     async def _call(self, merchant: str, tool: str, args: dict[str, Any]) -> Any:
         if merchant not in self.merchants:
             raise ShopError(f"unknown merchant {merchant!r}")
+        base = self.real_url if merchant in self.real_merchants else self.base_url
         try:
-            async with Client(f"{self.base_url}/{merchant}/mcp", read_timeout_seconds=self.timeout) as client:
+            async with Client(f"{base}/{merchant}/mcp", read_timeout_seconds=self.timeout + 15) as client:
                 result = await client.call_tool(tool, args)
         except ShopError:
             raise
@@ -84,9 +92,18 @@ class McpShopGateway:
         data = await self._call(merchant, "get_checkout", {"checkout_id": checkout_id})
         return data.get("checkout") if isinstance(data, dict) and "checkout" in data else data
 
+    async def lookup(self, merchant: str, url: str) -> Any:
+        """A real shop reads one of its product pages (services/realshops)."""
+        if merchant not in self.real_merchants:
+            raise ShopError(f"{merchant} is not a real shop")
+        data = await self._call(merchant, "lookup", {"url": url})
+        return data.get("product") if isinstance(data, dict) and "product" in data else data
+
     # Demo-only controls (plain HTTP, not MCP; reachable only from the merchant network)
 
     async def admin_set_price(self, merchant: str, sku: str, unit_price: int) -> None:
+        if merchant not in self.test_merchants:
+            raise ShopError("prices can be changed only in the test shops")
         async with httpx.AsyncClient(timeout=self.timeout) as c:
             r = await c.post(f"{self.base_url}/admin/{merchant}/price",
                              json={"sku": sku, "unit_price": unit_price},

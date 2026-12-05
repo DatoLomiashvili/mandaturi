@@ -47,6 +47,7 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
     "sports": ("სპორტი", "ბურთი", "ჰანტელი", "ველოსიპედი", "იოგა", "ფიტნესი", "ჩოგანი"),
     "clothing": ("ტანსაცმელი", "მაისური", "შარვალი", "ქურთუკი", "კაბა", "პერანგი", "წინდა", "ქუდი", "ჯინსი"),
     "shoes": ("ფეხსაცმელი", "კედები", "ბოტასი", "ჩექმა", "სანდალი", "shoes"),
+    "other": (),  # a real shop's product that fits none of the above
 }
 
 # Words in a request that say nothing about WHICH product. Compared as 4-letter stems.

@@ -131,7 +131,11 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
                     <Thumb category={i.category} size={44} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-semibold">{i.title}{optionsText(i.options)}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</span>
-                      <span className="block text-xs text-muted">{MERCHANTS[i.merchant] ?? i.merchant}</span>
+                      <span className="block text-xs text-muted">
+                        {MERCHANTS[i.merchant] ?? i.merchant}
+                        {i.link ? <> · <a href={i.link} target="_blank" rel="noreferrer noopener" className="font-semibold text-ink underline">მაღაზიაში ნახვა ↗</a></>
+                          : <> · სატესტო მაღაზია</>}
+                      </span>
                     </span>
                     <span className="shrink-0 text-[15px] font-bold num">{gel(i.unit_price)}</span>
                   </li>

@@ -58,6 +58,8 @@ class ShopProduct(BaseModel):
     currency: CurrencyCode
     stock: Annotated[int, Field(strict=True, ge=0, le=100_000)]
     variants: Annotated[tuple[Variant, ...], Field(max_length=5)] = ()
+    # a real shop's product page (services/realshops); not scanned as text, but held to this shape
+    link: Annotated[str, StringConstraints(max_length=300, pattern=r"^https://[a-z0-9.-]+\.(ge|store)/[^\s<>\"']*$")] | None = None
 
 
 class AgentProduct(ShopProduct):
@@ -336,7 +338,7 @@ def check_product(merchant: str, raw: Any) -> AgentProduct | Quarantined:
         product = ShopProduct.model_validate(raw)
     except ValidationError as exc:
         return Quarantined(merchant, _sku_of(raw), ("schema",), _sample(raw), (_schema_evidence(exc),))
-    found = explain_object(product.model_dump())
+    found = explain_object(product.model_dump(exclude={"link"}))
     if found:
         return _quarantine_from(merchant, product.sku, found, raw)
     return AgentProduct(**product.model_dump(), merchant=merchant)
