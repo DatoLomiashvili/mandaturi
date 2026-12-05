@@ -97,11 +97,9 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
    free again. "ბანკი იგვიანებს": the money moves but no reply and no callback come; control finds out
    by asking. "ბანკი დუმს": nothing comes and nothing is paid; the payment expires and the money is freed.
    Every payment shows "ბანკს გავუგზავნე" first and "გადავიხადე" only after control has asked the bank.
-9. **Money back.** On a paid order, "თანხის დაბრუნება" sends a refund signed with your key. The bank's
-   answer decides: only a confirmed refund returns to the budget.
-10. **Pull the plug.** "შეკვეთის გაუქმება" (asks once more) revokes the mandate: every further payment
+9. **Pull the plug.** "შეკვეთის გაუქმება" (asks once more) revokes the mandate: every further payment
    is blocked, and a waiting price watch stops.
-11. **Check the record.** The audit log's hash chain is verified live; the browser remembers the last
+10. **Check the record.** The audit log's hash chain is verified live; the browser remembers the last
     hash it saw, so a rewritten log is noticed.
 
 ## Architecture
