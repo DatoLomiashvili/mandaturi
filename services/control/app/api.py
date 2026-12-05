@@ -77,10 +77,11 @@ class LookupIn(_In):
 
 
 class ActivityIn(_In):
-    """What the assistant reports doing where control cannot see (its own web searches, notes)."""
+    """What the assistant reports doing where control cannot see (its own web searches, notes), and
+    "start" when a new search begins."""
 
     agent_kid: Annotated[str, StringConstraints(min_length=1, max_length=100)]
-    kind: Literal["web_search", "note"]
+    kind: Literal["web_search", "note", "start"]
     query: Annotated[str, StringConstraints(max_length=200)] = ""
     shops: Annotated[list[Annotated[str, StringConstraints(max_length=60)]], Field(max_length=8)] = []
     note: Annotated[str, StringConstraints(max_length=500)] = ""

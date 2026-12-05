@@ -90,8 +90,8 @@ export function AddressEditor({ initial, onSaved, onCancel, first = false }: {
             : { ...d, country: "GE", city: "თბილისი", region: "", postal_code: "", label: d.label.endsWith("საწყობი") ? "" : d.label });
   }
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
+  async function save() {
+    if (busy) return;
     const clean = toDelivery(d);
     const problem =
       !clean.label ? "დაარქვი სახელი, მაგ. „სახლი“."
@@ -125,8 +125,17 @@ export function AddressEditor({ initial, onSaved, onCancel, first = false }: {
     </button>
   );
 
+  // Not a <form>: the editor also sits inside the mandate form, and a form inside a form is invalid
+  // HTML (saving reloaded the page). Enter in a field saves the address, not the outer form.
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type !== "checkbox") {
+      e.preventDefault();
+      void save();
+    }
+  }
+
   return (
-    <form onSubmit={save} className="space-y-3 rounded-2xl bg-paper p-4 ring-2 ring-ink">
+    <div role="group" aria-label="მისამართი" onKeyDown={onKeyDown} className="space-y-3 rounded-2xl bg-paper p-4 ring-2 ring-ink">
       <div className="flex gap-1 rounded-xl bg-stone p-1" role="group" aria-label="სად">
         {tab(false, "საქართველოში", <House size={16} />)}
         {tab(true, "საზღვარგარეთ", <AirplaneTilt size={16} />)}
@@ -197,9 +206,9 @@ export function AddressEditor({ initial, onSaved, onCancel, first = false }: {
       )}
       <div className={`grid gap-2 ${onCancel ? "grid-cols-2" : ""}`}>
         {onCancel && <button type="button" onClick={onCancel} className={btn.secondary}>გაუქმება</button>}
-        <button type="submit" disabled={busy} className={btn.primary}>{busy ? "ვინახავ…" : "შენახვა"}</button>
+        <button type="button" onClick={() => void save()} disabled={busy} className={btn.primary}>{busy ? "ვინახავ…" : "შენახვა"}</button>
       </div>
-    </form>
+    </div>
   );
 }
 

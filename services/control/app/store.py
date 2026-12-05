@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS activity (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_open ON activity (agent_kid, request_id, created_at);
+-- where each assistant's current search begins: activity up to after_id belongs to an earlier one
+CREATE TABLE IF NOT EXISTS search_starts (
+    agent_kid  TEXT PRIMARY KEY,
+    after_id   INTEGER NOT NULL,
+    started_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -509,9 +515,21 @@ class Store:
     def _activity_row(r: sqlite3.Row) -> dict[str, Any]:
         return {"id": r["id"], "agent_kid": r["agent_kid"], "kind": r["kind"], "at": r["created_at"]} | json.loads(r["data"])
 
+    # Open activity: not yet attached to a permission request, recent, and after the point where the
+    # assistant said a new search began, so an earlier, unrelated search is not shown as part of it.
+    _OPEN = ("request_id IS NULL AND created_at >= ? AND id > COALESCE("
+             "(SELECT s.after_id FROM search_starts s WHERE s.agent_kid = activity.agent_kid), 0)")
+
+    def start_search(self, agent_kid: str, now: int) -> None:
+        self.conn.execute(
+            "INSERT INTO search_starts (agent_kid, after_id, started_at) "
+            "VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM activity), ?) "
+            "ON CONFLICT (agent_kid) DO UPDATE SET after_id = excluded.after_id, started_at = excluded.started_at",
+            (agent_kid, now))
+
     def open_activity(self, since: int, agent_kid: str | None = None, limit: int = 300) -> list[dict[str, Any]]:
-        """Activity not yet attached to a permission request, oldest first."""
-        sql = "SELECT * FROM activity WHERE request_id IS NULL AND created_at >= ?"
+        """Open activity, oldest first."""
+        sql = f"SELECT * FROM activity WHERE {self._OPEN}"
         args: list[Any] = [since]
         if agent_kid is not None:
             sql += " AND agent_kid = ?"
@@ -520,7 +538,7 @@ class Store:
         return [self._activity_row(r) for r in rows[::-1]]
 
     def claim_activity(self, agent_kid: str, request_id: str, since: int) -> None:
-        self.conn.execute("UPDATE activity SET request_id = ? WHERE agent_kid = ? AND request_id IS NULL AND created_at >= ?",
+        self.conn.execute(f"UPDATE activity SET request_id = ? WHERE agent_kid = ? AND {self._OPEN}",
                           (request_id, agent_kid, since))
 
     def request_activity(self, request_id: str, limit: int = 300) -> list[dict[str, Any]]:

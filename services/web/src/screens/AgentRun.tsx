@@ -14,7 +14,7 @@ import {
 import { Checks, Card, IconDot, Screen, Thumb, TopBar, btn } from "../components/ui";
 import { Trail } from "../components/Trail";
 import { DeliveryLine } from "../components/Address";
-import { assistantName } from "../lib/demo";
+import { assistantName, taskBy } from "../lib/demo";
 import type { ControlEvent, Item, MandateView } from "../lib/api";
 import { nowSeconds } from "../lib/crypto";
 import { compareWithMandate, eventsFor, isActive, optionsText, orderState } from "../lib/derive";
@@ -266,7 +266,7 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
             <p className="mt-0.5 text-[13px] leading-snug text-ink-on">{state.detail}</p>
           </div>
         </div>
-        <p className="mt-3 border-t border-ink-2 pt-3 text-[13px] leading-snug text-ink-on">შენ დაწერე: „{m.claims.task}“</p>
+        <p className="mt-3 border-t border-ink-2 pt-3 text-[13px] leading-snug text-ink-on">{taskBy(request)}: „{m.claims.task}“</p>
         {!exact && (
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
             <span className="rounded-lg bg-ink-2 px-2.5 py-1.5 num">ბიუჯეტი {gel(m.claims.budget_total)} · დახარჯულია {gel(m.paid)}</span>

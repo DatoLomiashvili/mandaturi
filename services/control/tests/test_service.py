@@ -853,6 +853,20 @@ async def test_the_buyer_sees_what_the_assistant_looked_at_and_the_request_carri
     assert h.control.permission_request_view(req["request_id"])["trail"] == req["trail"]
 
 
+async def test_a_new_search_leaves_the_earlier_one_out_of_the_request(h):
+    _, kid = await claude(h)
+    await h.control.lookup_url(HUB, kid)  # an earlier task, never asked for
+    h.clock.now += 9 * 60
+    h.control.report_activity(kid, "start", {})  # the assistant begins a new task
+    h.control.report_activity(kid, "web_search", {"query": "site:zoommer.ge usb hub", "shops": ["zoommer.ge"]})
+    [trail] = h.control.activity()
+    assert [e["kind"] for e in trail["entries"]] == ["web_search"]  # no earlier lookup, no "start" line
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "usb hub", "items": [{"url": HUB}]}, builtin=False)
+    assert [e["kind"] for e in req["trail"]] == ["web_search"]
+    assert h.control.activity() == []
+
+
 async def test_old_activity_and_unknown_assistants_do_not_count(h):
     _, kid = await claude(h)
     await h.control.lookup_url(HUB, kid)

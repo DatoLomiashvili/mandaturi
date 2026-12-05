@@ -164,6 +164,8 @@ async def test_activity_over_http(h):
         assert r.status_code == 200
         [trail] = (await ui.get("/activity")).json()
         assert [e["kind"] for e in trail["entries"]] == ["web_search", "lookup"]
+        assert (await ag.post("/agent/v1/activity", json={"agent_kid": kid, "kind": "start"})).status_code == 200
+        assert (await ui.get("/activity")).json() == []  # a new search starts empty
 
 
 async def test_sse_backlog_and_resume(h):

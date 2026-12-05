@@ -43,6 +43,13 @@ export type PermissionRequest = {
 export const assistantName = (r: Pick<PermissionRequest, "builtin" | "agent_name">) =>
   r.builtin ? "ჩაშენებული აგენტი" : r.agent_name === "claude-mcp" ? "შენი Claude" : r.agent_name ?? "ასისტენტი";
 
+/**
+ * Who wrote a task's text. An assistant's permission request carries the assistant's own summary,
+ * not the buyer's words; a mandate the buyer opened by hand (no request) is the buyer's.
+ */
+export const taskBy = (r?: Pick<PermissionRequest, "builtin" | "agent_name"> | null) =>
+  r && !r.builtin ? `${assistantName(r)} წერს` : "შენ დაწერე";
+
 // ---- the buyer's standing limits for the assistant, set on the bank side
 
 export type Limits = { autoLimit: number; days: number; creditHuman: boolean }; // autoLimit in lari

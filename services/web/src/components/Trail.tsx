@@ -25,7 +25,11 @@ export function compared(entries: ActivityEntry[], chosen: Set<string> = new Set
   for (const e of entries) if (e.kind === "lookup") byPage.set(e.link ?? `${e.merchant}/${e.sku}`, e);
   const rank = (e: Lookup) => (chosen.has(`${e.merchant}/${e.sku}`) ? 0 : e.stock > 0 ? 1 : 2);
   const products = [...byPage.values()].sort((a, b) => rank(a) - rank(b) || a.unit_price - b.unit_price);
-  const failed = entries.filter((e): e is Failed => e.kind === "lookup_failed");
+  // one line per page that could not be read, and none for a page that was read after all
+  const read = new Set(products.map((p) => p.link).filter(Boolean));
+  const failedByUrl = new Map<string, Failed>();
+  for (const e of entries) if (e.kind === "lookup_failed" && !read.has(e.url)) failedByUrl.set(e.url, e);
+  const failed = [...failedByUrl.values()];
   const shops = new Set([...products.map((p) => p.merchant), ...failed.map((f) => f.merchant ?? f.host)]);
   const searches = entries.filter((e) => e.kind === "web_search").length;
   return { products, failed, shops, searches };
@@ -90,12 +94,41 @@ function WordsRow({ e }: { e: ActivityEntry }) {
   return null;
 }
 
+/**
+ * A readable name for a page Mandaturi could not read, from its link (the page gave us no title):
+ * the last part of the path without ids, e.g. ".../ekeroe-armchair-skiftebo-dark-blue-40262877"
+ * becomes "ekeroe armchair skiftebo dark blue". Empty when the link says nothing useful.
+ */
+export function pageName(url: string): string {
+  let last = "";
+  try {
+    last = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+    last = decodeURIComponent(last);
+  } catch {
+    return "";
+  }
+  const words = last
+    .replace(/\.(html?|php|aspx?)$/i, "")
+    .split(/[-_+\s]+/)
+    .filter((w) => w && !/^[a-z]?\d{5,}$/i.test(w) && !/^p\d+$/i.test(w));
+  const name = words.join(" ");
+  return name.length > 60 ? `${name.slice(0, 59)}…` : name;
+}
+
 function FailedRow({ f }: { f: Failed }) {
+  const name = pageName(f.url);
   return (
     <li className="flex gap-2.5 text-[13px] leading-snug text-muted">
       <WarningCircle size={16} className="mt-0.5 shrink-0" aria-hidden />
       <span className="min-w-0">
-        {shopName(f.merchant, f.host)}: {FAILED[f.error] ?? "ვერ შევამოწმე"}
+        <span className="block">
+          {shopName(f.merchant, f.host)}
+          {name && <>: <span className="text-ink">{name}</span></>}
+        </span>
+        <span className="block text-xs">
+          {FAILED[f.error] ?? "ვერ შევამოწმე"}
+          {f.url && <> · <a href={f.url} target="_blank" rel="noreferrer noopener" className="underline">გვერდი ↗</a></>}
+        </span>
       </span>
     </li>
   );

@@ -7,7 +7,7 @@ import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
 import { api, ApiError, type Address, type Agent, type MandateView } from "../lib/api";
 import { countryName } from "../lib/countries";
 import { nowSeconds, randomId } from "../lib/crypto";
-import { assistantName } from "../lib/demo";
+import { assistantName, taskBy } from "../lib/demo";
 import { optionsText } from "../lib/derive";
 import { USER_ID, go, type ControlState, type Signer } from "../lib/hooks";
 import { MERCHANTS, foreignAmount, foreignRate, gel, shortDate, why } from "../lib/text";
@@ -114,7 +114,7 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
               <p className="text-[18px] leading-tight font-bold">
                 {r.kind === "exact" ? (r.watching ? `${who}: იყიდოს, როცა გაიაფდება` : `${who} ითხოვს ყიდვის ნებართვას`) : `${who} ითხოვს, თავად აირჩიოს`}
               </p>
-              <p className="mt-0.5 text-[13px] text-ink-on">შენ დაწერე: „{r.task}“</p>
+              <p className="mt-0.5 text-[13px] text-ink-on">{taskBy(r)}: „{r.task}“</p>
             </div>
           </div>
         </div>

@@ -346,6 +346,11 @@ class Control:
             clean = {"text": str(data.get("text") or "")[:1000]}
             if not clean["text"]:
                 raise ControlError(400, "invalid_activity", "ცარიელი შეტყობინება.")
+        elif kind == "start":  # a new search begins: what came before is not part of it
+            with self.db.transaction():
+                self.store.start_search(agent_kid, self.clock())
+            self._emit("agent_activity", agent_kid=agent_kid, agent_name=self.store.agent_name(agent_kid), entry=None)
+            return {"agent_kid": agent_kid, "kind": "start"}
         else:
             raise ControlError(400, "invalid_activity")
         return self._record_activity(agent_kid, kind, clean)

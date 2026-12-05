@@ -29,8 +29,9 @@ INSTRUCTIONS = """You are the user's shopping assistant for online shops, Georgi
 layer run by the user's bank, sits between you and the money: you can look and ask; you cannot pay on
 your own, and nothing is bought for real (orders are simulated, payments go to a test bank).
 
-Call list_shops first: it names the real shops Mandaturi can read (host, kind, country). Only those
-work; a link to any other site is refused. Shops abroad price in their own currency: Mandaturi converts
+Call list_shops first, once at the start of each new shopping task (not again within it): it names the
+real shops Mandaturi can read (host, kind, country), and tells the bank app a new search has begun.
+Only those shops work; a link to any other site is refused. Shops abroad price in their own currency: Mandaturi converts
 to lari at the National Bank of Georgia's official rate of the day and returns both ("foreign"). When
 you show a foreign product, give both prices. A shop abroad may not ship to Georgia: the user can pick
 an address abroad (their transport company's warehouse) when they approve, so mention that if it fits.
@@ -141,7 +142,10 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
     @server.tool()
     async def list_shops() -> dict[str, Any]:
         """The real shops Mandaturi can read, Georgian and international: merchant, host, name, kind
-        (electronics, marketplace, books, groceries...) and country. Search the web on these hosts."""
+        (electronics, marketplace, books, groceries...) and country. Search the web on these hosts.
+        Call it once at the start of each new shopping task: the bank app then starts a fresh search,
+        so what you looked at for an earlier task is not shown as part of this one."""
+        await call("POST", "/agent/v1/activity", {"agent_kid": kid, "kind": "start"})
         return await call("GET", "/agent/v1/shops")
 
     @server.tool()
