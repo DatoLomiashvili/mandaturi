@@ -12,6 +12,8 @@ import {
   Signature,
 } from "@phosphor-icons/react";
 import { Checks, Card, IconDot, Screen, Thumb, TopBar, btn } from "../components/ui";
+import { Trail } from "../components/Trail";
+import { assistantName } from "../lib/demo";
 import type { ControlEvent, Item, MandateView } from "../lib/api";
 import { nowSeconds } from "../lib/crypto";
 import { compareWithMandate, eventsFor, isActive, optionsText, orderState } from "../lib/derive";
@@ -198,6 +200,7 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
   const run = m.run?.status ?? (finalEvent ? "finished" : "running");
   const stuck = run === "unreachable" || run === "interrupted";
   const working = active && (run === "running" || run === "pending" || run === "external");
+  const request = s.requests.find((r) => r.mandate_id === m.mandate_id);
   const payments = s.payments.filter((p) => p.mandate_id === m.mandate_id);
   // Starting again makes sense when the agent stopped or never started, or finished without buying.
   const canRunAgain = active && !waiting && (stuck || (run === "finished" && m.spent === 0 && !(m.refunded ?? 0)));
@@ -288,6 +291,13 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
             ))}
           </ul>
         </Card>
+      )}
+
+      {request?.trail && request.trail.length > 0 && (
+        <div className="mt-4">
+          <Trail entries={request.trail} who={assistantName(request)}
+                 chosen={new Set((m.claims.items ?? []).map((i) => `${i.merchant}/${i.sku}`))} />
+        </div>
       )}
 
       {active && stuck && (

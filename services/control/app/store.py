@@ -112,6 +112,15 @@ CREATE TABLE IF NOT EXISTS permission_requests (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS activity (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_kid  TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('lookup', 'lookup_failed', 'web_search', 'note')),
+    data       TEXT NOT NULL,
+    request_id TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS activity_open ON activity (agent_kid, request_id, created_at);
 CREATE TABLE IF NOT EXISTS events (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -488,6 +497,35 @@ class Store:
     def agent_kid_by_name(self, name: str) -> str | None:
         row = self.conn.execute("SELECT kid FROM agents WHERE name = ? ORDER BY created_at DESC LIMIT 1", (name,)).fetchone()
         return None if row is None else str(row[0])
+
+    # ---------------- activity (what an assistant looked at before it asked) ----------------
+
+    def add_activity(self, agent_kid: str, kind: str, data: dict[str, Any], now: int) -> int:
+        cur = self.conn.execute("INSERT INTO activity (agent_kid, kind, data, created_at) VALUES (?, ?, ?, ?)",
+                                (agent_kid, kind, json.dumps(data, ensure_ascii=False), now))
+        return int(cur.lastrowid or 0)
+
+    @staticmethod
+    def _activity_row(r: sqlite3.Row) -> dict[str, Any]:
+        return {"id": r["id"], "agent_kid": r["agent_kid"], "kind": r["kind"], "at": r["created_at"]} | json.loads(r["data"])
+
+    def open_activity(self, since: int, agent_kid: str | None = None, limit: int = 300) -> list[dict[str, Any]]:
+        """Activity not yet attached to a permission request, oldest first."""
+        sql = "SELECT * FROM activity WHERE request_id IS NULL AND created_at >= ?"
+        args: list[Any] = [since]
+        if agent_kid is not None:
+            sql += " AND agent_kid = ?"
+            args.append(agent_kid)
+        rows = self.conn.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+        return [self._activity_row(r) for r in rows[::-1]]
+
+    def claim_activity(self, agent_kid: str, request_id: str, since: int) -> None:
+        self.conn.execute("UPDATE activity SET request_id = ? WHERE agent_kid = ? AND request_id IS NULL AND created_at >= ?",
+                          (request_id, agent_kid, since))
+
+    def request_activity(self, request_id: str, limit: int = 300) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM activity WHERE request_id = ? ORDER BY id LIMIT ?", (request_id, limit))
+        return [self._activity_row(r) for r in rows.fetchall()]
 
     # ---------------- events (what the UI's timeline is built from) ----------------
 

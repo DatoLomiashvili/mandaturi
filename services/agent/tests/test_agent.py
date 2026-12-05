@@ -319,13 +319,17 @@ async def test_mcp_server_offers_the_agent_tools_and_signs_only_carts_control_re
             return httpx.Response(200, json={"kid": jwk_kid(body["jwk"])})
         if r.url.path == "/agent/v1/permission-requests":
             return httpx.Response(200, json={"request_id": "pr-1", "status": "pending"})
+        if r.url.path == "/agent/v1/activity":
+            return httpx.Response(200, json={"entry": {"id": 1}})
+        if r.url.path == "/agent/v1/lookup":
+            return httpx.Response(200, json={"product": {"sku": "r-1"}})
         return fc.handler(r)
 
     client = ControlClient("http://control:8100", "t", transport=httpx.MockTransport(handler))
     server = build_server({"MCP_AGENT_KEY_PATH": str(tmp_path / "k.pem")}, control=client)
     names = {t.name for t in await server.list_tools()}
     assert names == {"search_products", "lookup_product", "get_product", "request_purchase_permission", "request_open_permission",
-                     "check_permission", "create_checkout", "pay", "wait_for_payment", "post_update"}
+                     "check_permission", "create_checkout", "pay", "wait_for_payment", "post_update", "report_search"}
 
     async def call(tool, **args):
         out = await server.call_tool(tool, args)
@@ -340,3 +344,13 @@ async def test_mcp_server_offers_the_agent_tools_and_signs_only_carts_control_re
     assert "merchant" not in seen[-1][1]["items"][0]  # control's checkout takes sku, quantity, options only
     paid = await call("pay", mandate_id="m-1", checkout_id="co-1")
     assert paid["decision"] == "allow" and fc.paid[0]["claims"]["checkout_id"] == "co-1"
+
+    # what the user watches: every lookup, reported search and note carries this assistant's key
+    kid = jwk_kid(seen[0][1]["jwk"])
+    await call("report_search", query="site:zoommer.ge iphone", shops=["zoommer.ge"], found="2 under 1,700 ₾")
+    assert seen[-1] == ("/agent/v1/activity", {"agent_kid": kid, "kind": "web_search", "query": "site:zoommer.ge iphone",
+                                               "shops": ["zoommer.ge"], "note": "2 under 1,700 ₾"})
+    await call("lookup_product", url="https://zoommer.ge/en/x-p1")
+    assert seen[-1] == ("/agent/v1/lookup", {"url": "https://zoommer.ge/en/x-p1", "agent_kid": kid})
+    assert (await call("post_update", text="out of stock at ee.ge"))["ok"]
+    assert seen[-1] == ("/agent/v1/activity", {"agent_kid": kid, "kind": "note", "text": "out of stock at ee.ge"})

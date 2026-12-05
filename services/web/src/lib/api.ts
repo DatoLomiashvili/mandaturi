@@ -29,6 +29,20 @@ export const api = {
 
 // ---- shapes returned by control
 
+/**
+ * One thing an assistant did while looking, kept by control. "lookup" and "lookup_failed" are pages
+ * control read itself (checked); "web_search" and "note" are the assistant's own account (not checked).
+ */
+export type ActivityEntry = { id: number; agent_kid: string; at: number } & (
+  | { kind: "lookup"; merchant: string; sku: string; title: string; category: string; unit_price: number; stock: number; link: string | null }
+  | { kind: "lookup_failed"; merchant: string | null; host: string; url: string; error: string }
+  | { kind: "web_search"; query: string; shops: string[]; note: string }
+  | { kind: "note"; text: string }
+);
+
+/** An assistant's open activity: what it has looked at since its last permission request. */
+export type AgentTrail = { agent_kid: string; agent_name: string | null; entries: ActivityEntry[]; updated_at: number };
+
 export type MandateClaims = {
   mandate_id: string;
   user_id: string;

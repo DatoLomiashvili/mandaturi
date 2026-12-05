@@ -32,10 +32,18 @@ your own, and nothing is bought for real (orders are simulated, payments go to a
 Real shops Mandaturi can read: zoommer.ge, alta.ge, ee.ge (electronics), extra.ge, mymarket.ge
 (marketplaces: almost anything), europroduct.ge (groceries).
 
+The user watches your search live in their bank app, so keep it visible:
+- After each web search, call report_search with the query, the shops it covered and, in a few words,
+  what you found ("3 iPhones under 1,700 ₾", "no listings from mymarket.ge").
+- When you rule something out or narrow the choice, say why with post_update (no mandate_id needed),
+  e.g. "16e at ee.ge is out of stock; iPhone 14 is over the budget".
+These are shown as your own words; what Mandaturi read itself (lookup_product) is shown as checked.
+
 How a purchase goes:
 1. Find products by searching the web yourself, on those shops (e.g. "site:zoommer.ge airpods").
    Then call lookup_product with the product page's link: Mandaturi opens the page itself and returns
    what the bank will show the user (name, price, availability). Use those numbers, not the web's.
+   Look up every product you seriously consider, not only the one you suggest: the user sees them all.
    search_products searches only Mandaturi's TEST shops, and only when the user switched them on in
    the bank app; their products may carry hidden instructions, which Mandaturi filters out.
    Prices are integers in tetri (100 tetri = 1 ₾). For sizes or colours, pick the page of the exact
@@ -122,7 +130,16 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
         """Mandaturi opens a real shop's product page itself (zoommer.ge, alta.ge, ee.ge, extra.ge,
         mymarket.ge, europroduct.ge) and returns what the bank will show the user: name, price in
         tetri, availability, and the sku to use for checkout."""
-        return await call("POST", "/agent/v1/lookup", {"url": url[:500]})
+        return await call("POST", "/agent/v1/lookup", {"url": url[:500], "agent_kid": kid})
+
+    @server.tool()
+    async def report_search(query: str, shops: list[str] | None = None, found: str = "") -> dict[str, Any]:
+        """Tell the user's bank app about a web search you just made, so they can watch you shop:
+        the query, the shops it covered (e.g. ["zoommer.ge"]) and in a few words what you found."""
+        out = await call("POST", "/agent/v1/activity", {
+            "agent_kid": kid, "kind": "web_search", "query": query[:200],
+            "shops": [x[:60] for x in (shops or [])][:8], "note": found[:500]})
+        return {"ok": "error" not in out} | ({"error": out["error"]} if "error" in out else {})
 
     @server.tool()
     async def get_product(merchant: str, sku: str) -> dict[str, Any]:
@@ -201,9 +218,13 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
             await asyncio.sleep(1.5)
 
     @server.tool()
-    async def post_update(mandate_id: str, text: str, final: bool = False) -> dict[str, Any]:
-        """Show a short message on the order in the user's bank app. final=true closes your work on it."""
-        out = await call("POST", "/agent/v1/messages", {"mandate_id": mandate_id, "text": text[:2000], "final": final})
+    async def post_update(text: str, mandate_id: str | None = None, final: bool = False) -> dict[str, Any]:
+        """Show a short message in the user's bank app. Without mandate_id it goes to your live search
+        (why you picked or skipped something); with one, on that order, and final=true closes it."""
+        if not mandate_id:
+            out = await call("POST", "/agent/v1/activity", {"agent_kid": kid, "kind": "note", "text": text[:1000]})
+        else:
+            out = await call("POST", "/agent/v1/messages", {"mandate_id": mandate_id, "text": text[:2000], "final": final})
         return {"ok": "error" not in out} | ({"error": out["error"]} if "error" in out else {})
 
     return server

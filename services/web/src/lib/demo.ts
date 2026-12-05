@@ -2,6 +2,8 @@
 // runs, talk through a permission request: the assistant asks, the bank shows it to the buyer,
 // the buyer signs or refuses.
 
+import type { ActivityEntry } from "./api";
+
 export type RequestItem = {
   merchant: string;
   sku: string;
@@ -33,6 +35,8 @@ export type PermissionRequest = {
   auto_limit?: number | null;
   categories?: string[];
   merchants?: string[];
+  /** What the assistant looked at before it asked (the pages control read, its searches and notes). */
+  trail?: ActivityEntry[];
 };
 
 export const assistantName = (r: Pick<PermissionRequest, "builtin" | "agent_name">) =>

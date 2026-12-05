@@ -57,7 +57,9 @@ Claude Desktop (in `claude_desktop_config.json`, with the stack running):
 ```
 
 Then ask it, for example: „მიყიდე კედები, 42 ზომა, 150 ლარამდე“. It gets exactly what the built-in
-agent gets: search, product, permission request, checkout, pay, wait, status messages. It cannot
+agent gets: search, product, permission request, checkout, pay, wait, status messages. While it
+looks, the bank's home screen shows live what it searched and which product pages Mandaturi read for
+it, and its permission request carries that list, so you see what it compared before you approve. It cannot
 reach the shops or the bank, it never sees payment details, and it cannot sign a permission. It has
 its own agent key, so the permission you sign is bound to it, and anything outside it is blocked.
 

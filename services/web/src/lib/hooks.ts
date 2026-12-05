@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, CONTROL, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
+import { api, ApiError, CONTROL, type AgentTrail, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
 import { forgetKey, loadOrCreateKey, publicJwk, signJws, thumbprint } from "./crypto";
 import type { PermissionRequest } from "./demo";
 
@@ -81,9 +81,10 @@ export function useControlState() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<PermissionRequest[]>([]);
+  const [activity, setActivity] = useState<AgentTrail[]>([]);
 
   const refresh = useCallback(async () => {
-    const [m, a, q, v, w, p, r] = await Promise.all([
+    const [m, a, q, v, w, p, r, t] = await Promise.all([
       api.get<MandateView[]>("/mandates"),
       api.get<Approval[]>("/approvals"),
       api.get<QuarantineItem[]>("/quarantine"),
@@ -91,6 +92,7 @@ export function useControlState() {
       api.get<Wallet>("/wallet"),
       api.get<Payment[]>("/payments"),
       api.get<PermissionRequest[]>("/permission-requests"),
+      api.get<AgentTrail[]>("/activity"),
     ]);
     setMandates(m);
     setApprovals(a);
@@ -99,6 +101,7 @@ export function useControlState() {
     setWallet(w);
     setPayments(p);
     setRequests(r);
+    setActivity(t);
   }, []);
 
   useEffect(() => {
@@ -120,7 +123,7 @@ export function useControlState() {
     }
   });
 
-  return { events, mandates, approvals, quarantine, audit, wallet, payments, requests, refresh, connected, setAudit };
+  return { events, mandates, approvals, quarantine, audit, wallet, payments, requests, activity, refresh, connected, setAudit };
 }
 
 export function useNow(intervalMs = 1000) {

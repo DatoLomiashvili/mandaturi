@@ -59,6 +59,7 @@ from .store import Store, items_of
 APPROVAL_TTL_SECONDS = 10 * 60
 AUTO_WINDOW_SECONDS = 10 * 60  # unasked payments at one shop within this time count together (D38)
 MAX_MANDATE_SECONDS = 30 * 24 * 3600  # a mandate may run for at most 30 days
+ACTIVITY_WINDOW_SECONDS = 3 * 3600  # what an assistant looked at counts towards its next request for this long
 CLOCK_SKEW_SECONDS = 60
 DISPATCH_RETRY_SECONDS = 10
 STATEMENT_MAX_AGE = 5 * 60  # signed approvals/revocations must be fresh
@@ -268,9 +269,29 @@ class Control:
         shops = ", ".join(self.settings.real_shop_hosts.values())
         raise ControlError(400, "shop_not_supported", f"ამ მაღაზიას მანდატური ჯერ ვერ კითხულობს. შეუძლია: {shops}.")
 
-    async def lookup_url(self, url: str) -> dict:
+    async def lookup_url(self, url: str, agent_kid: str | None = None) -> dict:
         """Read a real shop's product page, through the firewall. The assistant found the link on the
-        web; what counts is what the shop's own page says, as read here."""
+        web; what counts is what the shop's own page says, as read here.
+
+        With the assistant's key, the page is also kept as its activity: the buyer watches what it
+        looks at, and its next permission request carries the list (what it compared)."""
+        if agent_kid is not None and agent_kid not in self.store.agent_kids():
+            raise ControlError(400, "unknown_agent_key", "ეს ასისტენტი ბანკთან დაკავშირებული არ არის.")
+        try:
+            product = await self._read_url(url)
+        except ControlError as exc:
+            if agent_kid is not None:
+                host = (urlsplit(url.strip()).hostname or "").lower().removeprefix("www.")
+                merchant = next((m for m, h in self.settings.real_shop_hosts.items() if h == host), None)
+                self._record_activity(agent_kid, "lookup_failed", {
+                    "merchant": merchant, "host": host[:100], "url": url[:500], "error": exc.code})
+            raise
+        if agent_kid is not None:
+            self._record_activity(agent_kid, "lookup", {
+                k: product.get(k) for k in ("merchant", "sku", "title", "category", "unit_price", "stock", "link")})
+        return product
+
+    async def _read_url(self, url: str) -> dict:
         merchant = self.real_merchant_for(url)
         try:
             raw = await self.shops.lookup(merchant, url)
@@ -283,6 +304,44 @@ class Control:
         if not result.link or self.real_merchant_for(result.link) != merchant:
             raise ControlError(422, "product_unreadable", "the shop's page did not come back as itself")
         return result.model_dump()
+
+    # ================================================================ activity: what the buyer watches
+
+    def _record_activity(self, agent_kid: str, kind: str, data: dict[str, Any]) -> dict:
+        now = self.clock()
+        with self.db.transaction():
+            entry_id = self.store.add_activity(agent_kid, kind, data, now)
+        entry = {"id": entry_id, "agent_kid": agent_kid, "kind": kind, "at": now} | data
+        self._emit("agent_activity", agent_kid=agent_kid, agent_name=self.store.agent_name(agent_kid), entry=entry)
+        return entry
+
+    def report_activity(self, agent_kid: str, kind: str, data: dict[str, Any]) -> dict:
+        """What the assistant says it did where control cannot see: a web search, a note on why it
+        skipped something. Shown to the buyer as the assistant's own words, never as checked."""
+        if agent_kid not in self.store.agent_kids():
+            raise ControlError(400, "unknown_agent_key", "ეს ასისტენტი ბანკთან დაკავშირებული არ არის.")
+        if kind == "web_search":
+            shops = [str(x)[:60] for x in (data.get("shops") or [])][:8]
+            clean = {"query": str(data.get("query") or "")[:200], "shops": shops, "note": str(data.get("note") or "")[:500]}
+            if not clean["query"]:
+                raise ControlError(400, "invalid_activity", "რა მოძებნე?")
+        elif kind == "note":
+            clean = {"text": str(data.get("text") or "")[:1000]}
+            if not clean["text"]:
+                raise ControlError(400, "invalid_activity", "ცარიელი შეტყობინება.")
+        else:
+            raise ControlError(400, "invalid_activity")
+        return self._record_activity(agent_kid, kind, clean)
+
+    def activity(self) -> list[dict]:
+        """Each assistant's open activity (since its last permission request): what the buyer sees
+        live while the assistant is still looking."""
+        by_agent: dict[str, list[dict]] = {}
+        for entry in self.store.open_activity(self.clock() - ACTIVITY_WINDOW_SECONDS):
+            by_agent.setdefault(entry["agent_kid"], []).append(entry)
+        return [{"agent_kid": kid, "agent_name": self.store.agent_name(kid), "entries": entries,
+                 "updated_at": entries[-1]["at"]}
+                for kid, entries in sorted(by_agent.items(), key=lambda kv: -kv[1][-1]["at"])]
 
     # ================================================================ permission requests
 
@@ -305,7 +364,7 @@ class Control:
             checked = []
             for it in items:
                 if it.get("url"):  # a real shop's product, found on the web by the assistant
-                    found = await self.lookup_url(it["url"])
+                    found = await self._read_url(it["url"])
                     it = it | {"merchant": found["merchant"], "sku": found["sku"]}
                 if not it.get("merchant") or not it.get("sku"):
                     raise ControlError(400, "invalid_items", "პროდუქტი მიუთითე ბმულით, ან მაღაზიით და კოდით.")
@@ -349,6 +408,8 @@ class Control:
         now = self.clock()
         with self.db.transaction():
             self.store.insert_permission_request(request_id, agent_kid, kind, body["task"][:500], out, now)
+            # what the assistant looked at so far goes with the request: the buyer sees what it compared
+            self.store.claim_activity(agent_kid, request_id, now - ACTIVITY_WINDOW_SECONDS)
             self._audit("agent", "permission_requested", ref=f"request:{request_id} agent:{self.store.agent_name(agent_kid)}",
                         reason_text=body["task"][:200])
         view = self.permission_request_view(request_id)
@@ -362,7 +423,8 @@ class Control:
         agent = self.store.agent_name(r["agent_kid"])
         return {"request_id": r["request_id"], "agent_kid": r["agent_kid"], "agent_name": agent,
                 "builtin": agent == self.settings.builtin_agent_name, "kind": r["kind"], "task": r["task"],
-                "status": r["status"], "mandate_id": r["mandate_id"], "created_at": r["created_at"], **r["body"]}
+                "status": r["status"], "mandate_id": r["mandate_id"], "created_at": r["created_at"], **r["body"],
+                "trail": self.store.request_activity(request_id)}
 
     def permission_requests(self) -> list[dict]:
         return [self.permission_request_view(r["request_id"]) for r in self.store.permission_requests()]

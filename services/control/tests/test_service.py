@@ -817,3 +817,55 @@ async def test_a_real_product_is_read_from_its_page_and_bought_like_any_other(h)
     req = await h.control.create_permission_request(
         {"agent_kid": kid, "kind": "exact", "task": "usb hub", "items": [{"url": HUB}]}, builtin=False)
     assert req["items"][0] | {} == req["items"][0] and req["items"][0]["link"] == HUB and req["total"] == 8_900
+
+
+# ---------------------------------------------------------------- what the buyer watches while the assistant looks
+
+
+async def test_the_buyer_sees_what_the_assistant_looked_at_and_the_request_carries_it(h):
+    _, kid = await claude(h)
+    assert h.control.activity() == []
+    h.control.report_activity(kid, "web_search", {"query": "site:zoommer.ge usb hub", "shops": ["zoommer.ge"],
+                                                  "note": "3 hubs under 100 ₾"})
+    await h.control.lookup_url(HUB, kid)
+    with pytest.raises(ControlError):  # a page control could not read is shown too, as failed
+        await h.control.lookup_url("https://zoommer.ge/en/x/missing-p2", kid)
+    with pytest.raises(ControlError):
+        await h.control.lookup_url("https://some-other-shop.ge/x", kid)
+    await h.control.lookup_url(HUB)  # without the assistant's key: read, not recorded
+    h.control.report_activity(kid, "note", {"text": "the hub is the only one in stock"})
+
+    [trail] = h.control.activity()
+    assert trail["agent_name"] == "claude-mcp"
+    kinds = [(e["kind"], e.get("error") or e.get("sku") or e.get("query") or e.get("text")) for e in trail["entries"]]
+    assert kinds == [("web_search", "site:zoommer.ge usb hub"), ("lookup", "r-hub"),
+                     ("lookup_failed", "product_unreadable"), ("lookup_failed", "shop_not_supported"),
+                     ("note", "the hub is the only one in stock")]
+    seen = trail["entries"][1]
+    assert (seen["title"], seen["unit_price"], seen["merchant"], seen["link"]) == ("Anker USB-C Hub 5-in-1", 8_900, "zoommer", HUB)
+    assert trail["entries"][3]["host"] == "some-other-shop.ge" and trail["entries"][3]["merchant"] is None
+
+    # the request takes the trail with it; the live view starts empty for the next search
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "usb hub", "items": [{"url": HUB}]}, builtin=False)
+    assert [e["kind"] for e in req["trail"]] == [k for k, _ in kinds]
+    assert h.control.activity() == []
+    assert h.control.permission_request_view(req["request_id"])["trail"] == req["trail"]
+
+
+async def test_old_activity_and_unknown_assistants_do_not_count(h):
+    _, kid = await claude(h)
+    await h.control.lookup_url(HUB, kid)
+    h.clock.now += 4 * 3600  # hours later: a new search, not part of this one
+    assert h.control.activity() == []
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "usb hub", "items": [{"url": HUB}]}, builtin=False)
+    assert req["trail"] == []
+    with pytest.raises(ControlError) as err:
+        h.control.report_activity("nobody", "note", {"text": "hi"})
+    assert err.value.code == "unknown_agent_key"
+    with pytest.raises(ControlError) as err:
+        await h.control.lookup_url(HUB, "nobody")
+    assert err.value.code == "unknown_agent_key"
+    with pytest.raises(ControlError):
+        h.control.report_activity(kid, "web_search", {"query": ""})

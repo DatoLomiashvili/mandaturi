@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ShieldCheck, Sparkle, WarningCircle } from "@phosphor-icons/react";
 import { MandateForm } from "../components/MandateForm";
+import { Trail } from "../components/Trail";
 import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
 import { api, ApiError, type Agent, type MandateView } from "../lib/api";
 import { nowSeconds, randomId } from "../lib/crypto";
@@ -111,6 +112,7 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
 
         {r.kind === "broad" ? (
           <>
+            {r.trail && r.trail.length > 0 && <Trail entries={r.trail} who={who} />}
             <p className="px-1 text-[13px] leading-relaxed text-muted">
               ასისტენტი თავად აირჩევს, რა იყიდოს. ზღვრები შენი ლიმიტებიდან შევავსე: შეამოწმე და დაადასტურე. ამ ზღვრებს გარეთ მანდატური ვერაფერს გაატარებს.
             </p>
@@ -146,6 +148,10 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
                 <span className="text-[22px] font-bold num">{gel(r.total)}{r.watching && <span className="text-[13px] font-normal text-muted"> ან ნაკლები</span>}</span>
               </div>
             </Card>
+
+            {r.trail && r.trail.length > 0 && (
+              <Trail entries={r.trail} who={who} open chosen={new Set(r.items.map((i) => `${i.merchant}/${i.sku}`))} />
+            )}
 
             <div className="flex gap-2.5 rounded-2xl bg-allow-tint p-4 text-[13px] leading-relaxed text-allow-text">
               <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden />

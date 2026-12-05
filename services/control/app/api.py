@@ -73,6 +73,18 @@ class PermissionRequestIn(_In):
 
 class LookupIn(_In):
     url: Annotated[str, StringConstraints(min_length=10, max_length=500)]
+    agent_kid: Annotated[str, StringConstraints(max_length=100)] | None = None
+
+
+class ActivityIn(_In):
+    """What the assistant reports doing where control cannot see (its own web searches, notes)."""
+
+    agent_kid: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    kind: Literal["web_search", "note"]
+    query: Annotated[str, StringConstraints(max_length=200)] = ""
+    shops: Annotated[list[Annotated[str, StringConstraints(max_length=60)]], Field(max_length=8)] = []
+    note: Annotated[str, StringConstraints(max_length=500)] = ""
+    text: Annotated[str, StringConstraints(max_length=1000)] = ""
 
 
 class SwitchIn(_In):
@@ -208,6 +220,11 @@ def build_ui_app(control: Control) -> FastAPI:
     @app.get("/agents")
     def agents() -> list[dict]:
         return control.store.agents()
+
+    @app.get("/activity")
+    def activity() -> list[dict]:
+        """What each assistant is looking at now, before it asks for anything."""
+        return control.activity()
 
     # ---- mandates
     @app.post("/mandates/suggest")
@@ -408,7 +425,12 @@ def build_agent_app(control: Control) -> FastAPI:
 
     @app.post("/agent/v1/lookup")
     async def agent_lookup(body: LookupIn) -> dict:
-        return {"product": await control.lookup_url(body.url)}
+        return {"product": await control.lookup_url(body.url, body.agent_kid)}
+
+    @app.post("/agent/v1/activity")
+    def agent_activity(body: ActivityIn) -> dict:
+        data = body.model_dump(exclude={"agent_kid", "kind"})
+        return {"entry": control.report_activity(body.agent_kid, body.kind, data)}
 
     @app.post("/agent/v1/product")
     async def product(body: ProductIn) -> dict:

@@ -463,6 +463,16 @@ it can pay for, not what it reads. Variants (sizes) on real shops are not modell
 exact variant's page or asks. Pages are read without the shops' agreement, politely and rarely, for a
 demo; a real deployment would use the shops' feeds or an agreement.
 
+### D50. The buyer watches the search, and the request shows what was compared
+The buyer could not see what the assistant did before it asked: its web searches happen on its side,
+and the product pages control read for it were not kept. Now each page read with the assistant's key
+(and each page it could not read) is kept as its activity, shown live on the bank's home screen, and
+attached to its next permission request, so the approval screen shows what it compared, with the
+chosen item marked. The assistant also reports its web searches and its reasons (`report_search`,
+`post_update` without a mandate). The two are kept visibly apart: price and stock are what control
+read itself; searches and reasons are the assistant's own words, which the bank cannot check. Activity
+older than three hours does not count towards a request.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

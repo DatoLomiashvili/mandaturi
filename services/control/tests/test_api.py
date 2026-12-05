@@ -151,6 +151,21 @@ async def test_full_flow_over_http(h):
         assert v["ok"] and v["entries_checked"] > 5
 
 
+async def test_activity_over_http(h):
+    ui_app, ag_app = build_ui_app(h.control), build_agent_app(h.control)
+    async with client(ui_app, BROWSER_IP) as ui, client(ag_app, AGENT_IP, authorization="Bearer link") as ag:
+        r = await ag.post("/agent/v1/register", json={"name": "claude-mcp", "jwk": public_jwk(h.agent_key).model_dump()})
+        kid = r.json()["kid"]
+        r = await ag.post("/agent/v1/activity", json={"agent_kid": kid, "kind": "web_search", "query": "site:zoommer.ge hub",
+                                                      "shops": ["zoommer.ge"]})
+        assert r.status_code == 200 and r.json()["entry"]["kind"] == "web_search"
+        assert (await ag.post("/agent/v1/activity", json={"agent_kid": kid, "kind": "pay"})).status_code == 422
+        r = await ag.post("/agent/v1/lookup", json={"url": "https://zoommer.ge/en/it/anker-hub-p55835", "agent_kid": kid})
+        assert r.status_code == 200
+        [trail] = (await ui.get("/activity")).json()
+        assert [e["kind"] for e in trail["entries"]] == ["web_search", "lookup"]
+
+
 async def test_sse_backlog_and_resume(h):
     h.control.events.publish("x", n=1)
     h.control.events.publish("x", n=2)

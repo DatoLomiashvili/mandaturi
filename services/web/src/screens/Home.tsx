@@ -1,17 +1,20 @@
 import { CaretRight, ShieldCheck, Sparkle, WifiSlash } from "@phosphor-icons/react";
 import { Logo } from "../components/Logo";
+import { LiveFeed, trailSummary } from "../components/Trail";
 import { Screen } from "../components/ui";
 import { assistantName } from "../lib/demo";
 import { optionsText } from "../lib/derive";
-import { go, type ControlState } from "../lib/hooks";
-import { gel } from "../lib/text";
+import { go, useNow, type ControlState } from "../lib/hooks";
+import { clock, gel } from "../lib/text";
 import { OrderRow, groupOrders } from "./Mandates";
 
 /** The bank app's home: what the assistant asks for, what needs you, what is under way. */
 export function Home({ s }: { s: ControlState }) {
   const { waiting, active, done } = groupOrders(s);
   const asking = s.requests.filter((r) => r.status === "pending");
-  const nothing = asking.length === 0 && waiting.length === 0 && active.length === 0 && done.length === 0;
+  const looking = s.activity;
+  const now = useNow(5000);
+  const nothing = asking.length === 0 && looking.length === 0 && waiting.length === 0 && active.length === 0 && done.length === 0;
 
   const Section = ({ title, rows }: { title: string; rows: typeof waiting }) =>
     rows.length === 0 ? null : (
@@ -44,6 +47,26 @@ export function Home({ s }: { s: ControlState }) {
             აქ ჩანს, რის ნებართვას ითხოვს Claude, რას უშვებს მანდატური და რა დაბლოკა. ფულს შენი ნებართვის გარეშე ვერ ეხება.
           </p>
         </div>
+
+        {looking.map((t) => {
+          const who = assistantName({ builtin: false, agent_name: t.agent_name });
+          const live = now - t.updated_at < 120;
+          return (
+            <section key={t.agent_kid} aria-live="polite" className="rounded-2xl bg-paper p-4 ring-1 ring-line">
+              <div className="mb-3 flex items-center gap-2.5">
+                <span className="relative flex size-2.5 shrink-0" aria-hidden>
+                  {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-allow opacity-60" />}
+                  <span className={`relative inline-flex size-2.5 rounded-full ${live ? "bg-allow" : "bg-faint"}`} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold">{live ? `${who} ეძებს` : `${who} ეძებდა`}</span>
+                  <span className="block text-xs text-muted">{trailSummary(t.entries)}{live ? "" : ` · ბოლოს ${clock(t.updated_at)}`}</span>
+                </span>
+              </div>
+              <LiveFeed entries={t.entries} who={who} />
+            </section>
+          );
+        })}
 
         {asking.length > 0 && (
           <section>
