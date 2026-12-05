@@ -25,20 +25,25 @@ With `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.env`, a real model plans the
 
 ## A two-minute demo
 
-1. **Ask.** On the home screen type "კედები" (or tap an example). The agent checks the shops and
-   asks what it cannot know: the size, and how much at most.
-2. **Choose.** You see which shops were checked, what was found, what does not fit and why, and what
-   the firewall kept away (hostile products with instructions in Georgian, English and Russian, hidden
-   characters, HTML comments, links, base64). Pick one.
-3. **Sign for exactly that.** The green box says in one sentence what you sign: this item, this size,
-   this shop, at most this price. "ხელმოწერა და ყიდვა" buys it. Any other item, size or a higher price
-   is blocked (`item_not_in_mandate`).
-4. **Or let it wait.** "იყიდე, როცა გაიაფდება": set a price and a number of days. Lower the price in
-   "პროფილი → სატესტო გარემო" and the agent buys within seconds, without you.
-5. **Orders.** "შეკვეთები" lists what needs you first, then what is under way, then the rest.
-6. **Let the agent choose.** The link under the button opens a broad mandate (budget, categories, shops).
-   Set the auto-limit below the cart total and the payment becomes an "ask": approve or deny it with
-   your key within 10 minutes.
+The page shows two parties side by side (on a phone, a switch at the top): on the left the **AI
+assistant** (simulated), on the right **your bank**, where Mandaturi runs. The assistant shops; it
+cannot pay without a permission you sign on the bank side.
+
+1. **Ask the assistant.** Type "კედები" (or tap an example). It checks the shops and asks what it
+   cannot know: the size, and how much at most.
+2. **Choose.** It shows what it found, what does not fit and why, and what Mandaturi's filter hid
+   (products whose descriptions carry instructions for the AI). Its pick is marked; change it if you like.
+3. **The bank asks you.** "ბანკს ნებართვა ვთხოვო" sends a permission request to the bank side, which
+   shows exactly what for. "ნებართვა" signs it with your key; any other item, size or a higher price
+   is then blocked (`item_not_in_mandate`). Back in the chat, the assistant reports each step and each
+   of the bank's verdicts.
+4. **Or let it wait.** "დაელოდე, სანამ გაიაფდება": set a price and days. Lower the price in
+   "პროფილი → სატესტო გარემო" and it buys within seconds, without you.
+5. **Orders.** The bank's home and "შეკვეთები" list what needs you first, then what is under way.
+6. **Let the assistant choose.** "არჩევანი აგენტს მივანდო" asks the bank for a broad permission:
+   budget, categories, shops, filled in from your standing limits ("პროფილი → AI ასისტენტი"). Set
+   the auto-limit below the cart total and the payment becomes an "ask": the chat sends you to the bank,
+   where you approve or deny with your key within 10 minutes.
 7. **Try to cheat.** Change a product's price while an approval waits: the signed cart no longer matches
    the shop's, so the payment is blocked (`cart_changed`).
 8. **Break the bank.** In "პროფილი" switch the test card. "ბანკი უარყოფს": declined, the budget is

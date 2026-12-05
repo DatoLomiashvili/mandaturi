@@ -11,7 +11,7 @@ import { Logo, type Verdict } from "./Logo";
 
 /** One app screen: a phone-width column, as in the brandbook (390 px screens). */
 export function Screen({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
-  return <div className={`mx-auto px-4 pt-5 pb-28 lg:pt-10 lg:pb-12 ${wide ? "max-w-[1040px]" : "max-w-[520px]"}`}>{children}</div>;
+  return <div className={`mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12 ${wide ? "max-w-[1040px]" : "max-w-[520px]"}`}>{children}</div>;
 }
 
 // ---------------------------------------------------------------- a product's picture
@@ -114,39 +114,41 @@ const TABS = [
   { name: "profile", label: "პროფილი", icon: User },
 ] as const;
 
-/** The four places. A bar along the bottom on a phone; a rail down the left on a wide screen. */
+/** The bank app's places. A bar along the bottom on a phone; a bar across the top on a wide screen. */
 export function BottomNav({ active, badge }: { active: string; badge: number }) {
   return (
-    <nav
-      className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-paper/95 backdrop-blur lg:inset-y-0 lg:right-auto lg:w-60 lg:border-t-0 lg:border-r lg:px-4 lg:py-8"
-      aria-label="მთავარი მენიუ"
-    >
-      <button onClick={() => go("home")} className="mb-8 hidden items-center gap-3 px-2 lg:flex">
-        <Logo size={36} />
-        <span className="text-[18px] font-bold">მანდატური</span>
-      </button>
-      <ul className="mx-auto flex max-w-[520px] justify-around px-2 pt-2 pb-3 lg:max-w-none lg:flex-col lg:justify-start lg:gap-1 lg:p-0">
-        {TABS.map(({ name, label, icon: Icon }) => {
-          const on = active === name;
-          return (
-            <li key={name}>
-              <button
-                onClick={() => go(name)}
-                aria-current={on ? "page" : undefined}
-                className={`relative flex flex-col items-center gap-0.5 px-3 text-[11px] lg:w-full lg:flex-row lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 lg:text-[14px] ${
-                  on ? "font-semibold text-ink lg:bg-stone" : "text-faint hover:text-ink"
-                }`}
-              >
-                <Icon size={24} weight={on ? "fill" : "regular"} />
-                {label}
-                {name === "mandates" && badge > 0 && (
-                  <span className="absolute -top-1 right-1 rounded-full bg-ask px-1.5 text-[10px] font-semibold text-white num lg:static lg:ml-auto lg:px-2 lg:py-0.5 lg:text-[11px]">{badge}</span>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+    <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-paper/95 backdrop-blur lg:sticky lg:top-0 lg:border-t-0 lg:border-b" aria-label="ბანკის მენიუ">
+      <div className="mx-auto flex max-w-[520px] items-center lg:max-w-none lg:px-6">
+        <button onClick={() => go("home")} className="mr-6 hidden items-center gap-2.5 py-2.5 text-left lg:flex">
+          <Logo size={32} />
+          <span>
+            <span className="block text-[11px] leading-tight text-muted">შენი ბანკი</span>
+            <span className="block text-[15px] leading-tight font-bold">მანდატური</span>
+          </span>
+        </button>
+        <ul className="flex flex-1 justify-around px-2 pt-2 pb-3 lg:justify-start lg:gap-1 lg:p-0">
+          {TABS.map(({ name, label, icon: Icon }) => {
+            const on = active === name;
+            return (
+              <li key={name}>
+                <button
+                  onClick={() => go(name)}
+                  aria-current={on ? "page" : undefined}
+                  className={`relative flex flex-col items-center gap-0.5 px-3 text-[11px] lg:flex-row lg:gap-2 lg:rounded-xl lg:px-3 lg:py-2 lg:text-[14px] ${
+                    on ? "font-semibold text-ink lg:bg-stone" : "text-faint hover:text-ink"
+                  }`}
+                >
+                  <Icon size={22} weight={on ? "fill" : "regular"} />
+                  {label}
+                  {name === "home" && badge > 0 && (
+                    <span className="absolute -top-1 right-1 rounded-full bg-ask px-1.5 text-[10px] font-semibold text-white num lg:static lg:px-2 lg:py-0.5 lg:text-[11px]">{badge}</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </nav>
   );
 }

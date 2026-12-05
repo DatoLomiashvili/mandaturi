@@ -50,7 +50,7 @@ export function groupOrders(s: ControlState) {
 }
 
 /** Everything the buyer asked for: what needs them first, then what is under way, then the rest. */
-export function Mandates({ s }: { s: ControlState }) {
+export function Mandates({ s, onNew }: { s: ControlState; onNew: () => void }) {
   const { waiting, active, done } = groupOrders(s);
   const Section = ({ title, rows }: { title: string; rows: typeof waiting }) =>
     rows.length === 0 ? null : (
@@ -63,13 +63,13 @@ export function Mandates({ s }: { s: ControlState }) {
     <Screen>
       <TopBar title="შეკვეთები" />
       <div className="space-y-5">
-        <button onClick={() => go("home")} className={`${btn.primary} flex items-center justify-center gap-2`}>
-          <Plus size={18} weight="bold" /> ახალი შეკვეთა
+        <button onClick={onNew} className={`${btn.primary} flex items-center justify-center gap-2 lg:hidden`}>
+          <Plus size={18} weight="bold" /> ახალი შეკვეთა ასისტენტთან
         </button>
         <Section title="გელოდება" rows={waiting} />
         <Section title="მიმდინარე" rows={active} />
         <Section title="დასრულებული" rows={done} />
-        {s.mandates.length === 0 && <Card className="text-[13px] text-muted">ჯერ არაფერი შეგიკვეთავს. მთავარზე დაწერე, რა გინდა.</Card>}
+        {s.mandates.length === 0 && <Card className="text-[13px] text-muted">ჯერ არაფერი შეგიკვეთავს. ასისტენტს უთხარი, რა გინდა.</Card>}
       </div>
     </Screen>
   );

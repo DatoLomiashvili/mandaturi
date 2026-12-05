@@ -1,11 +1,60 @@
 import { useState } from "react";
-import { Check, CheckCircle, HourglassMedium, Key, Prohibit, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
+import { Check, CheckCircle, HourglassMedium, Key, Prohibit, Sparkle, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
+import { loadLimits, saveLimits, type Limits } from "../lib/demo";
 import { Card, Label, Screen, TopBar } from "../components/ui";
 import { api } from "../lib/api";
 import type { ControlState, Signer } from "../lib/hooks";
 import { MERCHANTS } from "../lib/text";
 
-/** Your key and the test environment, kept out of the main flow. */
+/** What the assistant may do without asking you each time. Set once, here in the bank app. */
+function AssistantLimits() {
+  const [l, setL] = useState<Limits>(loadLimits);
+  const [saved, setSaved] = useState(false);
+  const update = (next: Limits) => {
+    setL(next);
+    saveLimits(next);
+    setSaved(true);
+  };
+  return (
+    <Card>
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink-tint text-ink" aria-hidden><Sparkle size={20} weight="fill" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] font-semibold">AI ასისტენტი · დაკავშირებულია</p>
+          <p className="text-xs text-muted">სიმულაცია. ფულს მხოლოდ შენი ნებართვით ეხება.</p>
+        </div>
+      </div>
+      <p className="mt-3 text-xs font-semibold text-muted">ლიმიტები, როცა არჩევანს ასისტენტს ანდობ</p>
+      <div className="mt-2 space-y-3">
+        <label className="flex items-center justify-between gap-3 text-[14px]">
+          ერთ შესყიდვაზე, უკითხავად
+          <span className="flex items-center gap-1">
+            <input aria-label="ასისტენტის ავტოლიმიტი, ₾" inputMode="decimal" value={l.autoLimit}
+                   onChange={(e) => update({ ...l, autoLimit: Math.max(0, Number(e.target.value.replace(",", ".")) || 0) })}
+                   className="w-20 rounded-lg border border-line px-2 py-1 text-right font-semibold num focus:border-ink" />
+            ₾
+          </span>
+        </label>
+        <div className="flex items-center justify-between gap-3 text-[14px]">
+          ნებართვა მოქმედებს
+          <span className="flex gap-1">
+            {[1, 3, 7].map((d) => (
+              <button key={d} onClick={() => update({ ...l, days: d })} aria-pressed={l.days === d}
+                      className={`rounded-full px-3 py-1 text-[13px] font-medium ${l.days === d ? "bg-ink text-white" : "bg-stone text-muted"}`}>{d} დღე</button>
+            ))}
+          </span>
+        </div>
+        <label className="flex items-center gap-2 text-[14px]">
+          <input type="checkbox" checked={l.creditHuman} onChange={(e) => update({ ...l, creditHuman: e.target.checked })} className="size-4 accent-[var(--color-ink)]" />
+          განვადება ყოველთვის ჩემი დასტურით
+        </label>
+      </div>
+      <p className="mt-3 text-xs text-faint">{saved ? "შენახულია. " : ""}ამით ივსება ნებართვის მოთხოვნა, როცა ასისტენტს არჩევანს ანდობ; ყოველ მოთხოვნაზე შეცვლა შეგიძლია.</p>
+    </Card>
+  );
+}
+
+/** Your key, the assistant's limits and the test environment. */
 export function Profile({ s, signer, keyState, resetKeys }: {
   s: ControlState; signer: Signer | null; keyState: string; resetKeys: () => Promise<void>;
 }) {
@@ -64,6 +113,8 @@ export function Profile({ s, signer, keyState, resetKeys }: {
             <p className="text-xs text-muted">{s.connected ? "ცვლილებებს მაშინვე ხედავ" : "სერვისები გაშვებულია? (docker compose ps)"}</p>
           </div>
         </Card>
+
+        <AssistantLimits />
 
         <div className="pt-3">
           <h2 className="text-[16px] font-semibold">სატესტო გარემო</h2>

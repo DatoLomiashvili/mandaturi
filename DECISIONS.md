@@ -403,6 +403,19 @@ The agent cannot ask for one: it has no user key and the endpoint is on the user
 refund: they keep no orders. The Flitt adapter has no refund. Tetri become decimal GEL in two
 functions only (`tetri_to_gel`, `gel_to_tetri`), tested for exact round trips.
 
+### D46. The demo shows two parties: the assistant and the bank
+**Why:** with everything on one page in one style, the shortlist and the size questions looked like
+Mandaturi's job, which they are not. Mandaturi never chooses or chats; it decides about money.
+**What:** the left panel is the AI assistant, labelled as a simulation: a chat that searches, asks the
+size and price, offers options and reports progress. It cannot pay. The right panel is the buyer's
+bank app, where Mandaturi runs: permission requests (the mandate, signed with the buyer's key),
+approvals, orders, refunds, the journal, and the standing limits for the assistant. The two talk only
+through a permission request, as a real assistant and a real bank would. On a phone a switch shows one
+at a time, and a request opens the bank side the way a push notification would.
+**Not real:** in a real deployment the shortlist would come from the assistant (ChatGPT, Gemini…), not
+from control's `/shopping/options`; it is served by control here only because the demo has no model.
+The standing limits are kept in the browser and fill in broad requests; a bank would keep them.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

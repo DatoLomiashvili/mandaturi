@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CalendarBlank, CaretDown, Lock, MagicWand, PauseCircle, ShieldCheck, Storefront, Tag, Wallet, WarningCircle } from "@phosphor-icons/react";
 import { api, type Agent, type MandateView, type Suggestion } from "../lib/api";
 import { nowSeconds, randomId } from "../lib/crypto";
+import { loadLimits } from "../lib/demo";
 import { USER_ID, type Signer } from "../lib/hooks";
 import { CATEGORIES, CATEGORY_GROUPS, MERCHANTS, METHODS, amountInText, gel, toTetri } from "../lib/text";
 
@@ -83,13 +84,14 @@ const amount = "w-full min-w-0 bg-transparent text-[22px] font-bold num outline-
 export function MandateForm({ signer, onCreated, initialTask }: { signer: Signer; onCreated: (m: MandateView) => void; initialTask?: string }) {
   const [task, setTask] = useState(initialTask ?? "მე-8 კლასისთვის ქართული ენის გრამატიკა და რვეულები");
   const [budget, setBudget] = useState("200");
-  const [limit, setLimit] = useState("50");
-  const [hours, setHours] = useState("24");
+  const limits = loadLimits(); // the buyer's standing limits for the assistant, set in the bank app
+  const [limit, setLimit] = useState(String(limits.autoLimit));
+  const [hours, setHours] = useState(String(limits.days * 24));
   const [categories, setCategories] = useState<string[]>([]);
   const [anyCategory, setAnyCategory] = useState(false);
   const [merchants, setMerchants] = useState<string[]>([]);
   const [methods, setMethods] = useState(["card", "credit"]);
-  const [creditHuman, setCreditHuman] = useState(true);
+  const [creditHuman, setCreditHuman] = useState(limits.creditHuman);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);

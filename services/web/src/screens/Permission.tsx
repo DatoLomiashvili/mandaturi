@@ -1,0 +1,149 @@
+import { useState } from "react";
+import { ShieldCheck, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { MandateForm } from "../components/MandateForm";
+import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
+import { api, ApiError, type Agent, type MandateView } from "../lib/api";
+import { nowSeconds, randomId } from "../lib/crypto";
+import type { PermissionRequest } from "../lib/demo";
+import { optionsText } from "../lib/derive";
+import { USER_ID, go, type Signer } from "../lib/hooks";
+import { MERCHANTS, gel, shortDate, why } from "../lib/text";
+
+/**
+ * The bank's side of a purchase: the assistant asks, the buyer sees exactly what for, and
+ * signs the permission with their own key, or refuses. This is the mandate.
+ */
+export function Permission({ request, signer, onApproved, onDenied }: {
+  request: PermissionRequest | null;
+  signer: Signer | null;
+  onApproved: (m: MandateView) => void;
+  onDenied: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!request || request.status !== "pending") {
+    return (
+      <Screen>
+        <TopBar title="ნებართვის მოთხოვნა" back={() => go("home")} />
+        <Card className="text-[13px] text-muted">ასისტენტს ახლა არაფერი უთხოვია.</Card>
+      </Screen>
+    );
+  }
+  const r = request;
+  const shops = [...new Set(r.items.map((i) => MERCHANTS[i.merchant] ?? i.merchant))].join(", ");
+  const until = nowSeconds() + (r.watching ? r.days * 86400 : 3600);
+
+  async function approve() {
+    if (!signer) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const agents = await api.get<Agent[]>("/agents");
+      const agent = agents.find((a) => a.name === "mandaturi-agent") ?? agents[0];
+      if (!agent) throw new Error("ასისტენტი ჯერ არ არის დაკავშირებული. სცადე რამდენიმე წამში.");
+      const items = r.items.map((i) => ({
+        merchant: i.merchant, sku: i.sku, title: i.title, options: i.options, quantity: 1,
+        max_unit_price: r.watching ? r.target : i.unit_price,
+      }));
+      const budget = items.reduce((n, i) => n + i.max_unit_price, 0);
+      const now = nowSeconds();
+      const claims = {
+        mandate_id: randomId("m-"),
+        user_id: USER_ID,
+        cnf: { jwk: agent.jwk },
+        task: r.task,
+        currency: "GEL",
+        budget_total: budget,
+        // the buyer sees these exact items at these prices now: nothing more to ask later
+        auto_limit_per_purchase: budget,
+        allowed_categories: [...new Set(r.items.map((i) => i.category))],
+        allowed_merchants: [...new Set(r.items.map((i) => i.merchant))],
+        allowed_payment_methods: ["card"],
+        credit_requires_human: true,
+        items,
+        wait_for_price: r.watching,
+        nbf: now - 300,
+        exp: now + (r.watching ? r.days * 86400 : 3600),
+      };
+      const token = await signer.sign(claims, "mandaturi-open+jwt");
+      onApproved(await api.post<MandateView>("/mandates", { token }));
+    } catch (e) {
+      setError(e instanceof ApiError ? why(e.code, e.message) : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen>
+      <TopBar title="ნებართვის მოთხოვნა" back={() => go("home")} />
+      <div className="space-y-3">
+        <div className="rounded-2xl bg-ink p-5 text-white">
+          <div className="flex items-center gap-3.5">
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-ink-2" aria-hidden><Sparkle size={26} weight="fill" /></span>
+            <div className="min-w-0">
+              <p className="text-[18px] leading-tight font-bold">
+                {r.kind === "exact" ? (r.watching ? "ასისტენტს უნდა, იყიდოს, როცა გაიაფდება" : "ასისტენტს უნდა, იყიდოს") : "ასისტენტს უნდა, თავად აირჩიოს"}
+              </p>
+              <p className="mt-0.5 text-[13px] text-ink-on">შენ დაწერე: „{r.task}“</p>
+            </div>
+          </div>
+        </div>
+
+        {r.kind === "broad" ? (
+          <>
+            <p className="px-1 text-[13px] leading-relaxed text-muted">
+              ასისტენტი თავად აირჩევს, რა იყიდოს. ზღვრები შენი ლიმიტებიდან შევავსე: შეამოწმე და დაადასტურე. ამ ზღვრებს გარეთ მანდატური ვერაფერს გაატარებს.
+            </p>
+            {signer ? <MandateForm signer={signer} initialTask={r.task} onCreated={onApproved} />
+              : <Card className="text-[13px] text-muted">გასაღები მზადდება…</Card>}
+            <button onClick={onDenied} className={btn.secondary}>უარი</button>
+          </>
+        ) : (
+          <>
+            <Card>
+              <p className="text-xs text-muted">რას იყიდის</p>
+              <ul className="mt-2 space-y-2.5">
+                {r.items.map((i) => (
+                  <li key={`${i.merchant}/${i.sku}`} className="flex items-center gap-3">
+                    <Thumb category={i.category} size={44} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] font-semibold">{i.title}{optionsText(i.options)}</span>
+                      <span className="block text-xs text-muted">{MERCHANTS[i.merchant] ?? i.merchant}</span>
+                    </span>
+                    <span className="shrink-0 text-[15px] font-bold num">{gel(i.unit_price)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3 flex items-baseline justify-between border-t border-line pt-3">
+                <span className="text-[14px] font-semibold">{r.watching ? "იყიდის, თუ გახდება" : "სულ"}</span>
+                <span className="text-[22px] font-bold num">{gel(r.total)}{r.watching && <span className="text-[13px] font-normal text-muted"> ან ნაკლები</span>}</span>
+              </div>
+            </Card>
+
+            <div className="flex gap-2.5 rounded-2xl bg-allow-tint p-4 text-[13px] leading-relaxed text-allow-text">
+              <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden />
+              <p>
+                <span className="font-semibold">რას აწერ ხელს. </span>
+                ასისტენტს შეუძლია იყიდოს მხოლოდ ეს (მაღაზია: {shops}), {r.watching ? <>{gel(r.target)} ან ნაკლებ ფასად</> : <>არაუმეტეს {gel(r.total)}-ად</>}, {shortDate(until)}-მდე.
+                {" "}სხვა ნივთს, სხვა ზომას ან უფრო ძვირად მანდატური არ გაატარებს.
+              </p>
+            </div>
+
+            {error && (
+              <p role="alert" className="flex gap-2 rounded-xl bg-block-tint px-3 py-2 text-[13px] text-block-text">
+                <WarningCircle size={18} weight="bold" className="mt-0.5 shrink-0" />{error}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={onDenied} disabled={busy} className={btn.secondary}>უარი</button>
+              <button onClick={approve} disabled={busy || !signer} className={btn.primary}>{busy ? "ხელს ვაწერ…" : "ნებართვა"}</button>
+            </div>
+            <p className="text-center text-xs text-faint">ნებართვას შენი გასაღებით აწერ ხელს. ასისტენტი მას ვერ შეცვლის.</p>
+          </>
+        )}
+      </div>
+    </Screen>
+  );
+}

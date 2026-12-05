@@ -112,8 +112,8 @@ export function Journal({ s }: { s: ControlState }) {
   return (
     <Screen wide>
       <TopBar title="ჟურნალი" />
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="order-2 min-w-0 lg:order-1">
+      <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
+        <div className="order-2 min-w-0 xl:order-1">
           <div className="mb-3 flex flex-wrap gap-1.5">
             {FILTERS.map(([f, label]) => (
               <button key={f} onClick={() => setFilter(f)} aria-pressed={filter === f}
@@ -151,7 +151,7 @@ export function Journal({ s }: { s: ControlState }) {
           ))}
         </div>
 
-        <aside className="order-1 space-y-3 lg:order-2">
+        <aside className="order-1 space-y-3 xl:order-2">
           <div className={`rounded-2xl p-4 ${broken ? "bg-block-tint" : "bg-ink text-white"}`}>
             <div className="flex items-center gap-3">
               <span className={`flex size-11 shrink-0 items-center justify-center rounded-full ${broken ? "bg-block text-white" : "bg-allow text-white"}`} aria-hidden>
