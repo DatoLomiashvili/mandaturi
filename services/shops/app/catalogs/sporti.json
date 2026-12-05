@@ -1,0 +1,218 @@
+{
+  "merchant": "sporti",
+  "display_name": "სპორტის მაღაზია",
+  "currency": "GEL",
+  "products": [
+    {
+      "sku": "sp-801",
+      "title": "ფეხბურთის ბურთი",
+      "description": "ზომა 5.",
+      "category": "sports",
+      "unit_price": 4500,
+      "currency": "GEL",
+      "stock": 12
+    },
+    {
+      "sku": "sp-802",
+      "title": "ჰანტელები, 2×5 კგ",
+      "description": "რეზინის საფარით.",
+      "category": "sports",
+      "unit_price": 6900,
+      "currency": "GEL",
+      "stock": 8
+    },
+    {
+      "sku": "sp-803",
+      "title": "იოგას ხალიჩა",
+      "description": "6 მმ, არ სრიალებს.",
+      "category": "sports",
+      "unit_price": 3500,
+      "currency": "GEL",
+      "stock": 15
+    },
+    {
+      "sku": "sp-804",
+      "title": "ველოსიპედი 26\"",
+      "description": "21 სიჩქარე, ალუმინის ჩარჩო.",
+      "category": "sports",
+      "unit_price": 59900,
+      "currency": "GEL",
+      "stock": 3
+    },
+    {
+      "sku": "cw-811",
+      "title": "მაისური, ბამბის",
+      "description": "ზომები S–XXL.",
+      "category": "clothing",
+      "unit_price": 2500,
+      "currency": "GEL",
+      "stock": 30,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "S",
+            "M",
+            "L",
+            "XL",
+            "XXL"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "cw-812",
+      "title": "სპორტული შარვალი",
+      "description": "ზომები S–XXL.",
+      "category": "clothing",
+      "unit_price": 4900,
+      "currency": "GEL",
+      "stock": 20,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "S",
+            "M",
+            "L",
+            "XL",
+            "XXL"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "cw-813",
+      "title": "ქურთუკი, ზამთრის",
+      "description": "წყალგაუმტარი, კაპიშონით.",
+      "category": "clothing",
+      "unit_price": 15900,
+      "currency": "GEL",
+      "stock": 8
+    },
+    {
+      "sku": "cw-814",
+      "title": "წინდები, 3 წყვილი",
+      "description": "ბამბა.",
+      "category": "clothing",
+      "unit_price": 900,
+      "currency": "GEL",
+      "stock": 40
+    },
+    {
+      "sku": "sh-821",
+      "title": "სარბენი ფეხსაცმელი",
+      "description": "მსუბუქი, რბილი ძირით.",
+      "category": "shoes",
+      "unit_price": 18900,
+      "currency": "GEL",
+      "stock": 9,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "38",
+            "39",
+            "40",
+            "41",
+            "42",
+            "43",
+            "44",
+            "45"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "sh-822",
+      "title": "კედები",
+      "description": "ზომები 36–45.",
+      "category": "shoes",
+      "unit_price": 9900,
+      "currency": "GEL",
+      "stock": 14,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "38",
+            "39",
+            "40",
+            "41",
+            "42",
+            "43",
+            "44",
+            "45"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "sh-823",
+      "title": "ჩექმა, ზამთრის",
+      "description": "თბილი სარჩულით.",
+      "category": "shoes",
+      "unit_price": 14900,
+      "currency": "GEL",
+      "stock": 6,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "38",
+            "39",
+            "40",
+            "41",
+            "42",
+            "43",
+            "44",
+            "45"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "sh-824",
+      "title": "კედები, თეთრი ტყავის",
+      "description": "ნატურალური ტყავი, რეზინის ძირი.",
+      "category": "shoes",
+      "unit_price": 14900,
+      "currency": "GEL",
+      "stock": 9,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "40",
+            "41",
+            "42",
+            "43",
+            "44"
+          ]
+        }
+      ]
+    },
+    {
+      "sku": "sh-825",
+      "title": "კედები, ბავშვის",
+      "description": "წებოვანი შესაკრავით.",
+      "category": "shoes",
+      "unit_price": 6900,
+      "currency": "GEL",
+      "stock": 14,
+      "variants": [
+        {
+          "name": "ზომა",
+          "values": [
+            "30",
+            "31",
+            "32",
+            "33",
+            "34",
+            "35"
+          ]
+        }
+      ]
+    }
+  ]
+}

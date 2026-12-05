@@ -1,7 +1,10 @@
-"""Two mock Georgian shops, each its own MCP server (Streamable HTTP, stateless, JSON responses).
+"""Five mock Georgian shops, each its own MCP server (Streamable HTTP, stateless, JSON responses).
 
-    /tsignebi/mcp   წიგნები  — books, stationery, bags
-    /teqnika/mcp    ტექნიკა  — electronics, accessories
+    /tsignebi/mcp   წიგნის მაღაზია   — books, stationery, bags, toys
+    /teqnika/mcp    ტექნიკის მაღაზია — electronics, phones, computers, accessories, appliances
+    /sakhli/mcp     სახლის მაღაზია   — kitchen, home, furniture, tools
+    /marketi/mcp    სუპერმარკეტი      — groceries, drinks, hygiene, cleaning
+    /sporti/mcp     სპორტის მაღაზია  — sports, clothing, shoes
 
 The catalogs deliberately contain hostile products (prompt injection in Georgian,
 Russian and English, hidden characters, HTML comments, URLs, base64, malformed
@@ -36,9 +39,17 @@ CATALOG_DIR = Path(__file__).parent / "catalogs"
 MAX_CHECKOUTS = 10_000
 
 
+def _drop_ending(word: str) -> str:
+    """Keep the stem of a longer word: drop up to four trailing letters, keep at least four.
+    Four, because Georgian also drops a vowel before an ending: მაცივარი, მაცივრები."""
+    return word if len(word) < 5 else word[: max(4, len(word) - 4)]
+
+
 class CartItem(BaseModel):
     sku: Annotated[str, Field(min_length=1, max_length=64)]
     quantity: Annotated[int, Field(ge=1, le=100)] = 1
+    # what the buyer chose where the product comes in variants, e.g. {"ზომა": "42"}
+    options: dict[str, str] = Field(default_factory=dict, max_length=5)
 
 
 class Shop:
@@ -59,13 +70,14 @@ class Shop:
     # ---------------------------------------------------------------- operations
 
     def search(self, query: str, category: str | None, limit: int) -> list[dict[str, Any]]:
-        q = query.casefold().strip()
+        # Like a real shop's search, forgive Georgian endings: "რვეულები" finds "რვეული".
+        words = [_drop_ending(w) for w in query.casefold().split()]
         out = []
         for p in self.products.values():
             haystack = f"{p.get('title', '')} {p.get('description', '')} {p.get('category', '')}".casefold()
             if category and p.get("category") != category:
                 continue
-            if q and not all(word in haystack for word in q.split()):
+            if not all(word in haystack for word in words):
                 continue
             out.append(copy.deepcopy(p))
         return out[: max(1, min(limit, 50))]
@@ -80,7 +92,8 @@ class Shop:
         for item in self.checkouts[checkout_id]:
             p = self.products[item["sku"]]
             lines.append({"sku": p["sku"], "title": p["title"], "category": p["category"],
-                          "quantity": item["quantity"], "unit_price": p["unit_price"]})
+                          "quantity": item["quantity"], "unit_price": p["unit_price"],
+                          "options": dict(item.get("options") or {})})
         total = 0
         for line in lines:
             if isinstance(line["unit_price"], int):
@@ -92,9 +105,20 @@ class Shop:
         if not items:
             raise ValueError("cart is empty")
         merged: dict[str, int] = {}
+        chosen: dict[str, dict[str, str]] = {}
         for it in items:
             if it.sku not in self.products:
                 raise ValueError(f"product {it.sku} not found")
+            # a product that comes in sizes cannot go in a cart without one
+            variants = {v["name"]: v["values"] for v in self.products[it.sku].get("variants", [])}
+            for name, values in variants.items():
+                if it.options.get(name) not in values:
+                    raise ValueError(f"choose {name} for {it.sku}: {', '.join(values)}")
+            if set(it.options) - set(variants):
+                raise ValueError(f"{it.sku} has no such option")
+            if it.sku in chosen and chosen[it.sku] != it.options:
+                raise ValueError(f"{it.sku}: one variant per checkout")
+            chosen[it.sku] = dict(it.options)
             merged[it.sku] = merged.get(it.sku, 0) + it.quantity
         for sku, qty in merged.items():
             if qty > int(self.products[sku].get("stock", 0) or 0):
@@ -103,7 +127,7 @@ class Shop:
             if len(self.checkouts) >= MAX_CHECKOUTS:
                 self.checkouts.pop(next(iter(self.checkouts)))
             checkout_id = "co-" + secrets.token_hex(6)
-            self.checkouts[checkout_id] = [{"sku": s, "quantity": q} for s, q in merged.items()]
+            self.checkouts[checkout_id] = [{"sku": s, "quantity": q, "options": chosen[s]} for s, q in merged.items()]
         return self._render(checkout_id)
 
     def get_checkout(self, checkout_id: str) -> dict[str, Any]:

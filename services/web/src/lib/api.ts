@@ -37,12 +37,18 @@ export type MandateClaims = {
   budget_total: number;
   auto_limit_per_purchase: number;
   allowed_categories: string[];
+  any_category?: boolean;
   allowed_merchants: string[];
   allowed_payment_methods: string[];
   credit_requires_human: boolean;
+  /** The exact things the buyer chose from the shortlist; empty for a broad mandate. */
+  items?: MandateItem[];
+  wait_for_price?: boolean;
   nbf: number;
   exp: number;
 };
+
+export type MandateItem = { merchant: string; sku: string; title: string; options?: Record<string, string>; quantity?: number; max_unit_price: number };
 
 export type MandateView = {
   mandate_id: string;
@@ -53,9 +59,19 @@ export type MandateView = {
   paid: number;
   created_at: number;
   revoked_at: number | null;
+  /** The agent's work on this mandate, as control tracks it. */
+  run?: { status: "pending" | "running" | "finished" | "unreachable" | "interrupted"; summary: string | null; updated_at: number | null };
 };
 
-export type CheckoutLine = { sku: string; title: string; category: string; quantity: number; unit_price: number };
+/** The form's proposal from control: categories and shops for a request. Grants nothing. */
+export type Suggestion = {
+  categories: string[];
+  merchants: string[];
+  products: { title: string; merchant: string; category: string; unit_price: number }[];
+  found: number;
+};
+
+export type CheckoutLine = { sku: string; title: string; category: string; quantity: number; unit_price: number; options?: Record<string, string> };
 
 export type Approval = {
   approval_id: string;
@@ -73,7 +89,51 @@ export type Approval = {
   checkout: { lines: CheckoutLine[]; total: number; checkout_id: string };
 };
 
-export type QuarantineItem = { id: number; merchant: string; sku: string | null; rules: string[]; sample: string; created_at: number };
+export type QuarantineItem = {
+  id: number;
+  merchant: string;
+  sku: string | null;
+  rules: string[];
+  evidence: string[];
+  sample: string;
+  created_at: number;
+  mandate_id: string | null;
+};
+
+export type Item = { title: string; quantity: number; unit_price: number; options?: Record<string, string> };
+
+/** One product on the shortlist the buyer chooses from, before anything is signed. */
+export type Candidate = {
+  merchant: string; sku: string; title: string; description: string; category: string; unit_price: number;
+  variants: { name: string; values: string[] }[]; fits: boolean; note: string;
+};
+
+/** control's answer to "what is there for this request?": shops checked, candidates, open questions. */
+export type ShoppingOptions = {
+  task: string;
+  parts: { part: string; ambiguous: boolean; candidates: Candidate[]; recommended: { merchant: string; sku: string } | null }[];
+  questions: { id: string; label: string; choices: string[] }[];
+  price_choices: number[];
+  shops: { merchant: string; seen: number; matched: number; ok: boolean }[];
+  blocked: { merchant: string; sku: string | null; title: string | null; rules: string[] }[];
+};
+
+export type Payment = {
+  order_id: string;
+  cart_hash: string;
+  mandate_id: string;
+  merchant: string;
+  amount: number;
+  currency: string;
+  payment_method: string;
+  provider: string;
+  status: "charging" | "approved" | "declined" | "unknown";
+  provider_ref: string | null;
+  detail: string | null;
+  created_at: number;
+  updated_at: number;
+  items: Item[];
+};
 
 export type AuditEntry = {
   seq: number;

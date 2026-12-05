@@ -54,6 +54,17 @@ class Cnf(_Strict):
 # ---------- mandates ----------
 
 
+class MandateItem(_Strict):
+    """One exact thing the user chose from the shortlist and signed for."""
+
+    merchant: Slug
+    sku: Identifier
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)]  # for people; not compared
+    options: Options = Field(default_factory=dict)
+    quantity: Annotated[int, Field(strict=True, ge=1, le=100)] = 1
+    max_unit_price: PositiveTetri
+
+
 class OpenMandate(_Strict):
     """Signed once by the user. Defines what the agent may do on its own."""
 
@@ -64,19 +75,34 @@ class OpenMandate(_Strict):
     currency: Literal["GEL"]
     budget_total: PositiveTetri
     auto_limit_per_purchase: Tetri
-    allowed_categories: Annotated[tuple[Slug, ...], Field(min_length=1, max_length=50)]
+    allowed_categories: Annotated[tuple[Slug, ...], Field(max_length=50)]
+    # The user's explicit choice to not limit categories. Then allowed_categories must be empty,
+    # and the shop list, budget and auto-limit are the limits.
+    any_category: bool = False
     allowed_merchants: Annotated[tuple[Slug, ...], Field(min_length=1, max_length=50)]
     allowed_payment_methods: Annotated[tuple[PaymentMethod, ...], Field(min_length=1, max_length=5)]
     credit_requires_human: bool
+    # The exact things to buy, when the user picked them from a shortlist (DECISIONS D44).
+    # Empty = a broad mandate: anything within the categories, shops and budget.
+    items: Annotated[tuple[MandateItem, ...], Field(max_length=20)] = ()
+    # With items: do not buy now; buy when a shop's price is at or under each item's max_unit_price.
+    wait_for_price: bool = False
     nbf: UnixTime
     exp: UnixTime
 
     @model_validator(mode="after")
     def _consistent(self) -> OpenMandate:
+        if self.wait_for_price and not self.items:
+            raise ValueError("wait_for_price needs items")
+        for item in self.items:
+            if item.merchant not in self.allowed_merchants:
+                raise ValueError("an item's merchant must be an allowed merchant")
         if self.nbf >= self.exp:
             raise ValueError("nbf must be earlier than exp")
         if self.auto_limit_per_purchase > self.budget_total:
             raise ValueError("auto_limit_per_purchase cannot exceed budget_total")
+        if self.any_category == bool(self.allowed_categories):
+            raise ValueError("give allowed_categories, or any_category=true with none listed")
         return self
 
 
@@ -95,12 +121,18 @@ class ClosedMandate(_Strict):
 # ---------- checkout (as control fetched it from the shop) ----------
 
 
+OptionText = Annotated[str, StringConstraints(min_length=1, max_length=30)]
+Options = Annotated[dict[OptionText, OptionText], Field(max_length=5)]
+
+
 class CheckoutLine(_Strict):
     sku: Identifier
     title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     category: Slug
     quantity: Annotated[int, Field(strict=True, ge=1, le=1000)]
     unit_price: Tetri
+    # the variant chosen, where the product comes in several: {"ზომა": "42"}
+    options: Options = Field(default_factory=dict)
 
 
 class Checkout(_Strict):

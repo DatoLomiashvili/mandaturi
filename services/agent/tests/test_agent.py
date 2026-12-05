@@ -48,7 +48,9 @@ class FakeControl:
         if path == "/agent/v1/mandates/m-1":
             return httpx.Response(200, json={"mandate_id": "m-1", "status": "active", "claims": CLAIMS, "spent": 0})
         if path == "/agent/v1/search":
-            items = [p for p in PRODUCTS if not body.get("category") or p["category"] == body["category"]]
+            q = (body.get("query") or "").casefold()
+            items = [p for p in PRODUCTS if (not body.get("category") or p["category"] == body["category"])
+                     and q in (p["title"] + " " + p["description"]).casefold()]
             return httpx.Response(200, json={"products": items})
         if path == "/agent/v1/checkouts":
             lines = []
@@ -215,3 +217,86 @@ async def test_runs_endpoint_requires_token(tmp_path):
 def test_key_persists(tmp_path):
     p = str(tmp_path / "k.pem")
     assert public_jwk(load_or_create_key(p)) == public_jwk(load_or_create_key(p))
+
+
+
+def claims_with(**kw):
+    return CLAIMS | kw
+
+
+async def run_scripted(key, claims):
+    fc = FakeControl()
+
+    def handler(r):
+        if r.url.path == "/agent/v1/mandates/m-1":
+            return httpx.Response(200, json={"mandate_id": "m-1", "status": "active", "claims": claims, "spent": 0})
+        return fc.handler(r)
+
+    client = ControlClient("http://control:8100", "t", transport=httpx.MockTransport(handler))
+    state = await run_agent("m-1", client, key, ScriptedProvider, poll_interval=0)
+    return fc, state
+
+
+async def test_scripted_buys_nothing_when_nothing_matches(key):
+    """Regression: asked for a fridge, it bought a calculator. It must buy nothing."""
+    fc, state = await run_scripted(key, claims_with(task="მაცივარი მინდა", allowed_categories=["books", "electronics"]))
+    assert fc.paid == [] and fc.checkouts == {}
+    assert "ვერ ვიპოვე" in state.summary and "არაფერი გადამიხდია" in state.summary
+
+
+async def test_scripted_explains_a_match_outside_the_mandate(key):
+    # the headphones exist, but only at teqnika, which this mandate does not allow
+    fc, state = await run_scripted(key, claims_with(task="ყურსასმენი"))
+    assert fc.paid == []
+    assert "ყურსასმენი" in state.summary and "მანდატს" in state.summary
+
+
+async def test_scripted_buys_only_what_the_task_names(key):
+    fc, _ = await run_scripted(key, claims_with(task="რვეული მინდა", auto_limit_per_purchase=5000))
+    assert len(fc.paid) == 1
+    co = fc.checkouts[fc.paid[0]["claims"]["checkout_id"]]
+    assert [line["title"] for line in co["lines"]] == ["რვეული"]
+
+
+async def test_scripted_any_category_still_keeps_to_the_shop_list(key):
+    fc, _ = await run_scripted(key, claims_with(task="ყურსასმენი", allowed_categories=[], any_category=True,
+                                                allowed_merchants=["teqnika"]))
+    co = fc.checkouts[fc.paid[0]["claims"]["checkout_id"]]
+    assert [line["title"] for line in co["lines"]] == ["ყურსასმენი"]
+    fc, state = await run_scripted(key, claims_with(task="ყურსასმენი", allowed_categories=[], any_category=True,
+                                                    allowed_merchants=["tsignebi"]))
+    assert fc.paid == [] and "მანდატს" in state.summary
+
+
+# ---------------------------------------------------------------- exact items (the buyer chose from a shortlist)
+
+
+ITEM = {"merchant": "tsignebi", "sku": "st-1", "title": "რვეული", "options": {}, "quantity": 1, "max_unit_price": 350}
+
+
+async def test_scripted_buys_exactly_the_chosen_items(key):
+    fc, state = await run_scripted(key, claims_with(task="რაც გინდა", items=[ITEM]))
+    assert len(fc.paid) == 1 and fc.paid[0]["claims"]["total"] == 350
+    assert "გადახდილია" in state.summary
+    assert not [e for e in state.log if e["tool"] == "search_products"]  # nothing to look for: it was chosen
+
+
+async def test_scripted_waits_for_the_price_and_does_not_pay_above_it(key, monkeypatch):
+    import app.llm as llm
+
+    monkeypatch.setattr(llm, "WATCH_ROUNDS", 1)
+    monkeypatch.setattr(llm, "WATCH_SECONDS", 1)
+    claims = claims_with(items=[ITEM | {"max_unit_price": 300}], wait_for_price=True)
+    fc = FakeControl()
+
+    def handler(r):
+        if r.url.path == "/agent/v1/mandates/m-1":
+            return httpx.Response(200, json={"mandate_id": "m-1", "status": "active", "claims": claims, "spent": 0})
+        if r.url.path == "/agent/v1/product":
+            return httpx.Response(200, json={"product": PRODUCTS[2]})  # still 350
+        return fc.handler(r)
+
+    client = ControlClient("http://control:8100", "t", transport=httpx.MockTransport(handler))
+    state = await run_agent("m-1", client, key, ScriptedProvider, poll_interval=0)
+    assert fc.paid == [] and "არაფერი გადამიხდია" in state.summary
+    assert any("ვაკვირდები" in m["text"] for m in fc.messages)

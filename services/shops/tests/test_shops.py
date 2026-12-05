@@ -34,6 +34,20 @@ async def test_search_georgian(built):
     assert skus == ["st-201"]
 
 
+async def test_search_forgives_georgian_endings(built):
+    _, _, servers = built
+    for query in ("რვეულები", "რვეულს"):
+        r = await call(servers["tsignebi"], "search_products", {"query": query})
+        assert [p["sku"] for p in r.structured_content["products"]] == ["st-201"], query
+    r = await call(servers["teqnika"], "search_products", {"query": "მაცივრები"})
+    assert {p["sku"] for p in r.structured_content["products"]} == {"ap-501", "ap-502"}
+
+
+async def test_five_shops(built):
+    _, shops, _ = built
+    assert sorted(shops) == ["marketi", "sakhli", "sporti", "teqnika", "tsignebi"]
+
+
 async def test_checkout_and_price_change(built):
     _, shops, servers = built
     r = await call(servers["tsignebi"], "create_checkout", {"items": [{"sku": "bk-102", "quantity": 2}]})

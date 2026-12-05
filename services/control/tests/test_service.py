@@ -125,10 +125,13 @@ async def test_price_change_while_waiting_fails_approval(h):
     assert res["payment"] is None
 
 
-async def test_budget_spent_while_waiting_fails_approval(h):
-    out = await h.buy(items=[{"sku": "bk-900", "quantity": 1}])  # ask, 9 000
+async def test_budget_spent_while_waiting_fails_approval():
+    h = Harness()
+    await h.setup(auto_limit_per_purchase=15_000)  # so four small purchases in a row stay unasked
+    out = await h.buy(items=[{"sku": "bk-900", "quantity": 1}], payment_method="credit")  # ask, 9 000
+    assert out["decision"] == "ask"
     for _ in range(4):  # 4 x 3 600 = 14 400 spent; 14 400 + 9 000 > 20 000
-        await h.buy(items=[{"sku": "bk-101", "quantity": 2}])
+        assert (await h.buy(items=[{"sku": "bk-101", "quantity": 2}]))["decision"] == "allow"
     aid = out["approval"]["approval_id"]
     res = await h.control.resolve_approval(aid, h.approval_token(aid, out["cart_hash"]))
     assert res["approval"]["failure_code"] == "budget_exceeded"
@@ -369,8 +372,9 @@ async def test_duplicate_mandate_rejected(h):
 async def test_events_published(h):
     await h.buy()
     types = [e.type for e in h.control.events.since(0)]
-    for t in ("mandate_registered", "agent_action", "decision", "payment", "audit_head"):
+    for t in ("mandate_registered", "agent_action", "decision", "payment"):
         assert t in types
+    assert "audit_head" not in types  # a live hint only; not kept
 
 
 async def test_ecdsa_malleated_signature_is_still_a_replay(h):
@@ -391,3 +395,252 @@ async def test_ecdsa_malleated_signature_is_still_a_replay(h):
     second = await h.control.pay(twin)
     assert first["payment"]["status"] == "approved"
     assert second["replayed"] and h.gateway.charge_calls == 1
+
+
+async def test_quarantine_records_evidence_and_mandate(h):
+    await h.control.search("m-001", "", None, "teqnika")
+    q = h.control.store.quarantine()[0]
+    assert q["mandate_id"] == "m-001"
+    assert q["evidence"] and "დაივიწყე" in q["evidence"][0]
+
+
+async def test_payments_list_item_names(h):
+    await h.buy()
+    p = h.control.store.payments()[0]
+    assert p["items"] == [{"title": "ვეფხისტყაოსანი", "quantity": 1, "unit_price": 1800, "options": {}}]
+
+
+def test_old_database_is_migrated(tmp_path):
+    import sqlite3
+    from app.db import Database
+    from app.store import Store
+    path = tmp_path / "old.sqlite3"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE quarantine (id INTEGER PRIMARY KEY, merchant TEXT NOT NULL, sku TEXT, "
+                "rules TEXT NOT NULL, sample TEXT NOT NULL, created_at INTEGER NOT NULL)")
+    old.execute("INSERT INTO quarantine (merchant, sku, rules, sample, created_at) VALUES ('m', 's', '[]', '{}', 1)")
+    old.commit()
+    old.close()
+    store = Store(Database(str(path)))
+    assert store.quarantine()[0]["evidence"] == []
+
+
+
+# ---------------------------------------------------------------- the form's suggestion
+
+
+async def test_suggest_from_what_the_shops_sell(h):
+    s = await h.control.suggest_scope("რვეული მინდა")
+    assert s["categories"] == ["stationery"] and s["merchants"] == ["tsignebi"]
+    assert [p["title"] for p in s["products"]] == ["რვეული 48 ფურცელი"]
+
+
+async def test_suggest_from_a_category_word(h):
+    # no product is called "ელექტრონიკა", but the word names a category; shops that carry it follow
+    s = await h.control.suggest_scope("ელექტრონიკა მჭირდება")
+    assert s["categories"] == ["electronics"] and s["merchants"] == ["teqnika"] and s["found"] == 0
+
+
+async def test_suggest_ignores_quarantined_products(h):
+    # the only product titled კაბელი carries a hidden instruction; it proposes nothing
+    s = await h.control.suggest_scope("კაბელი")
+    assert "teqnika" not in s["merchants"] and s["products"] == []
+
+
+async def test_suggest_nothing_for_an_unknown_request(h):
+    s = await h.control.suggest_scope("კოსმოსური ხომალდი")
+    assert s == {"categories": [], "merchants": [], "products": [], "found": 0}
+
+
+async def test_suggest_never_writes_the_audit_log(h):
+    before = len(audit_actions(h))
+    await h.control.suggest_scope("რვეული")
+    assert len(audit_actions(h)) == before
+
+
+# ---------------------------------------------------------------- fixes after the browser walk-through
+
+
+async def test_a_cart_cut_into_small_ones_still_reaches_the_user(h):
+    """One 5 400 cart is an "ask" (limit 5 000). The same books as three carts used to be three
+    silent payments. What was just paid unasked at the shop now counts towards the limit (D38)."""
+    assert (await h.buy(items=[{"sku": "bk-101", "quantity": 3}]))["decision"] == "ask"
+    first = await h.buy(items=[{"sku": "bk-101", "quantity": 1}])
+    second = await h.buy(items=[{"sku": "bk-101", "quantity": 2}])
+    assert first["decision"] == "allow"
+    assert second["decision"] == "ask" and second["reason_code"] == "over_auto_limit"
+    # another shop is another purchase, and so is the same shop later
+    assert (await h.buy("teqnika", items=[{"sku": "el-1", "quantity": 1}], mandate_id="m-001"))["decision"] == "block"
+    h.clock.now += 601
+    assert (await h.buy(items=[{"sku": "st-7", "quantity": 1}]))["decision"] == "allow"
+
+
+async def test_mandate_limits_are_checked_when_it_is_registered(h):
+    for overrides, code in (
+        ({"exp": h.clock.now + 31 * 24 * 3600}, "mandate_too_long"),
+        ({"nbf": h.clock.now + 600, "exp": h.clock.now + 3600}, "mandate_not_yet_valid"),
+        ({"allowed_merchants": ["no-such-shop"]}, "unknown_merchant"),
+        ({"allowed_categories": ["weapons"]}, "unknown_category"),
+    ):
+        with pytest.raises(ControlError) as err:
+            await h.new_mandate(mandate_id="m-bad", **overrides)
+        assert err.value.code == code
+    assert h.control.store.mandate("m-bad") is None
+
+
+async def test_the_same_key_and_the_same_hostile_item_are_recorded_once(h):
+    before = audit_actions(h)
+    for _ in range(3):
+        await h.control.register_user_key("demo-user", public_jwk(h.user_key).model_dump(), None)
+        await h.control.register_agent("agent-1", public_jwk(h.agent_key).model_dump())
+        await h.control.search("m-001", "", None, "teqnika")
+    after = audit_actions(h)
+    assert after.count("firewall_quarantine") - before.count("firewall_quarantine") == 1
+    assert after.count("user_key_registered") == before.count("user_key_registered")
+    assert after.count("agent_key_registered") == before.count("agent_key_registered")
+    assert len(h.control.store.quarantine()) == 1
+
+
+async def test_run_state_follows_the_agent(h):
+    await asyncio.sleep(0)  # let the dispatch task run
+    assert h.control.mandate_view("m-001")["run"]["status"] == "running"
+    await h.control.agent_message("m-001", "დასრულდა", final=True)
+    view = h.control.mandate_view("m-001")
+    assert view["run"]["status"] == "finished" and view["run"]["summary"] == "დასრულდა"
+    # the user may start it again; while it runs, a second start is refused
+    await h.control.run_again("m-001")
+    with pytest.raises(ControlError) as err:
+        await h.control.run_again("m-001")
+    assert err.value.code == "agent_running"
+    # the agent restarts: its run is gone, and the mandate says so
+    await h.control.register_agent("agent-1", public_jwk(h.agent_key).model_dump())
+    assert h.control.mandate_view("m-001")["run"]["status"] == "interrupted"
+
+
+async def test_an_agent_that_is_down_is_retried():
+    h = Harness()
+    up = {"ok": False}
+
+    def agent(request):
+        import httpx
+        if not up["ok"]:
+            raise httpx.ConnectError("down")
+        return httpx.Response(202, json={})
+
+    import httpx
+    h.control.agent_transport = httpx.MockTransport(agent)
+    await h.setup()
+    await asyncio.sleep(0.05)
+    assert h.control.mandate_view("m-001")["run"]["status"] == "unreachable"
+    assert await h.control.dispatch_waiting() == 0  # not yet: it was tried a moment ago
+    up["ok"] = True
+    h.clock.now += 11
+    assert await h.control.dispatch_waiting() == 1
+    assert h.control.mandate_view("m-001")["run"]["status"] == "running"
+
+
+async def test_events_survive_a_restart(tmp_path):
+    from app.config import Settings
+    from app.main import build_control
+
+    settings = Settings(db_path=str(tmp_path / "c.sqlite3"))
+    first = build_control(settings, shops=Harness().shops)
+    first.events.publish("agent_action", mandate_id="m-1", action="search")
+    first.events.publish("audit_head", head="x")
+    first.db.close()
+    second = build_control(settings, shops=Harness().shops)
+    kept = second.events.since(0)
+    assert [e.type for e in kept] == ["agent_action"] and kept[0].data["mandate_id"] == "m-1"
+    assert second.events.publish("decision", mandate_id="m-1").id == kept[0].id + 1
+
+
+def test_matching_rules_pick_what_was_asked_for():
+    from app import matching
+
+    shelf = [
+        {"sku": "a", "title": "ლეპტოპი 15.6\", 16GB", "description": "", "category": "computers", "unit_price": 189900, "stock": 1},
+        {"sku": "b", "title": "ლეპტოპის ჩანთა 15.6\"", "description": "", "category": "accessories", "unit_price": 5900, "stock": 1},
+        {"sku": "c", "title": "სასკოლო ჩანთა", "description": "", "category": "bags", "unit_price": 7900, "stock": 1},
+        {"sku": "d", "title": "ქართული ენის გრამატიკა", "description": "სასკოლო სახელმძღვანელო", "category": "books", "unit_price": 2200, "stock": 1},
+        {"sku": "e", "title": "დათა თუთაშხია", "description": "2 ტომი ერთ წიგნად", "category": "books", "unit_price": 2900, "stock": 1},
+        {"sku": "f", "title": "ფეხბურთის ბურთი", "description": "", "category": "sports", "unit_price": 4500, "stock": 1},
+        {"sku": "g", "title": "ბურთულიანი კალამი", "description": "", "category": "stationery", "unit_price": 600, "stock": 1},
+    ]
+
+    def best(text):
+        found = matching.pick(text, shelf)
+        return found.best["sku"] if found.best else ("?" if found.ambiguous else None)
+
+    assert best("ლეპტოპი") == "a"            # not the cheaper bag that only mentions a laptop
+    assert best("ლეპტოპის ჩანთა") == "b"
+    assert best("სასკოლო წიგნები") == "d"      # a book, not the school bag
+    assert best("წიგნები") == "?"             # which book? ask, do not guess
+    assert best("ბურთი") == "f"              # not the pen that shares four letters
+    assert best("ხომალდი") is None
+    assert matching.parts("რძე და პური, 20 ლარამდე") == ["რძე", "პური"]
+
+
+def test_agent_and_control_share_one_matching_file():
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parents[1] / "app" / "matching.py"
+    there = Path(__file__).resolve().parents[2] / "agent" / "app" / "matching.py"
+    if not there.exists():
+        pytest.skip("the agent's source is not next to control's here (inside the image)")
+    assert here.read_bytes() == there.read_bytes()
+
+
+# ---------------------------------------------------------------- the buyer's flow: shortlist, exact items
+
+
+async def test_shortlist_shows_shops_candidates_and_what_was_kept_away(h):
+    out = await h.control.shopping_options("რვეული და კაბელი", {}, None)
+    notebook, cable = out["parts"]
+    assert notebook["recommended"] == {"merchant": "tsignebi", "sku": "st-7"}
+    assert [c["title"] for c in notebook["candidates"]] == ["რვეული 48 ფურცელი"]
+    assert cable["candidates"] == [] and cable["recommended"] is None  # the only cable is hostile
+    assert [b["sku"] for b in out["blocked"]] == ["el-bad"]
+    assert {s["merchant"]: s["matched"] for s in out["shops"]} == {"tsignebi": 1, "teqnika": 0}
+    assert audit_actions(h).count("firewall_quarantine") == 0  # looking writes nothing
+
+
+async def test_shortlist_marks_what_does_not_fit_the_answers(h):
+    h.shops.catalog["tsignebi"]["sh-1"] = dict(h.shops.catalog["tsignebi"]["st-7"], sku="sh-1", title="კედები",
+                                               category="shoes", unit_price=9_900,
+                                               variants=[{"name": "ზომა", "values": ["41", "42"]}])
+    out = await h.control.shopping_options("კედები", {}, None)
+    assert out["questions"] == [{"id": "ზომა", "label": "ზომა", "choices": ["41", "42"]}]
+    assert out["price_choices"] == [10_000]
+    assert out["parts"][0]["recommended"] is None  # not before the size is known
+    assert (await h.control.shopping_options("კედები", {"ზომა": "42"}, None))["parts"][0]["recommended"]["sku"] == "sh-1"
+    out = await h.control.shopping_options("კედები", {"ზომა": "45"}, 5_000)
+    only = out["parts"][0]["candidates"][0]
+    assert not only["fits"] and "ზომა 45" in only["note"] and "ძვირია" in only["note"]
+    assert out["parts"][0]["recommended"] is None
+
+
+async def test_a_mandate_for_exact_items_buys_only_those():
+    h = Harness()
+    await h.setup(allowed_merchants=["tsignebi"], allowed_categories=["books", "stationery"], budget_total=2_150,
+                  auto_limit_per_purchase=2_150,
+                  items=[{"merchant": "tsignebi", "sku": "bk-101", "title": "ვეფხისტყაოსანი", "max_unit_price": 1_800},
+                         {"merchant": "tsignebi", "sku": "st-7", "title": "რვეული", "max_unit_price": 350}])
+    other = await h.buy(items=[{"sku": "bk-900", "quantity": 1}])
+    assert other["decision"] == "block" and other["reason_code"] == "item_not_in_mandate"
+    two = await h.buy(items=[{"sku": "st-7", "quantity": 2}])
+    assert two["reason_code"] == "item_not_in_mandate" and "2" in two["reason_text"]
+    await h.shops.admin_set_price("tsignebi", "bk-101", 1_900)
+    dearer = await h.buy(items=[{"sku": "bk-101", "quantity": 1}])
+    assert dearer["reason_code"] == "item_not_in_mandate" and "19,00" in dearer["reason_text"]
+    await h.shops.admin_set_price("tsignebi", "bk-101", 1_700)  # cheaper than agreed is fine
+    ok = await h.buy(items=[{"sku": "bk-101", "quantity": 1}, {"sku": "st-7", "quantity": 1}])
+    assert ok["decision"] == "allow" and ok["payment"]["status"] == "approved"
+
+
+def test_an_item_must_be_at_an_allowed_shop_and_waiting_needs_items():
+    h = Harness()
+    with pytest.raises(ValueError):
+        h.open_mandate(allowed_merchants=["tsignebi"],
+                       items=[{"merchant": "teqnika", "sku": "el-1", "title": "x", "max_unit_price": 100}])
+    with pytest.raises(ValueError):
+        h.open_mandate(wait_for_price=True)

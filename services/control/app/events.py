@@ -3,6 +3,9 @@
 Every state change publishes one event. The UI subscribes to /events; a reconnecting
 client sends Last-Event-ID and receives what it missed (from a bounded backlog).
 Events are notifications only: the audit log, not this bus, is the record.
+
+With a store, events are also written to SQLite, so the timeline a person sees ("what the
+agent did") survives a restart of control. "audit_head" is a live hint only and is not kept.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 BACKLOG = 1000
+TRANSIENT = {"audit_head"}
 HEARTBEAT_SECONDS = 15
 
 
@@ -34,15 +38,25 @@ class Event:
 
 
 class EventBus:
-    def __init__(self) -> None:
-        self._next = 1
+    def __init__(self, store: Any = None) -> None:
+        self._store = store
+        self._next = (store.last_event_id() if store else 0) + 1
         self._backlog: deque[Event] = deque(maxlen=BACKLOG)
         self._subscribers: set[asyncio.Queue[Event]] = set()
 
     def publish(self, type_: str, **data: Any) -> Event:
-        event = Event(self._next, type_, time.time(), data)
-        self._next += 1
-        self._backlog.append(event)
+        now = time.time()
+        if type_ in TRANSIENT:
+            # not kept: carries the id of the last kept event, so a client's Last-Event-ID stays valid
+            event = Event(self._next - 1, type_, now, data)
+        elif self._store is not None:
+            with self._store.db.transaction():
+                event = Event(self._store.add_event(type_, now, data), type_, now, data)
+            self._next = event.id + 1
+        else:
+            event = Event(self._next, type_, now, data)
+            self._next += 1
+            self._backlog.append(event)
         for q in list(self._subscribers):
             try:
                 q.put_nowait(event)
@@ -51,6 +65,9 @@ class EventBus:
         return event
 
     def since(self, last_id: int) -> list[Event]:
+        if self._store is not None:
+            return [Event(r["id"], r["type"], r["ts"], json.loads(r["data"]))
+                    for r in self._store.events_since(last_id, BACKLOG)]
         return [e for e in self._backlog if e.id > last_id]
 
     async def stream(self, last_id: int = 0) -> AsyncIterator[str]:

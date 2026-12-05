@@ -14,9 +14,11 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import sqlite3
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -155,6 +157,9 @@ def wallet_ok(ui, stack):
     yield
 
 
+CATALOGS = Path(__file__).resolve().parents[1] / "services" / "shops" / "app" / "catalogs"
+
+
 def new_mandate(ui, user, agent_jwk, **kw) -> dict:
     token, claims = user.mandate(agent_jwk, **kw)
     r = ui.post("/mandates", json={"token": token})
@@ -217,16 +222,68 @@ def test_real_agent_ask_then_user_denies(ui, user, real_agent_jwk):
     assert ui.get(f"/mandates/{m['mandate_id']}").json()["paid"] == 0
 
 
+def test_real_agent_buys_the_fridge_that_was_asked_for(ui, user, real_agent_jwk):
+    m = new_mandate(ui, user, real_agent_jwk, task="მაცივარი მინდა", budget_total=130_000,
+                    auto_limit_per_purchase=100_000, allowed_merchants=["teqnika"],
+                    allowed_categories=["electronics", "appliances"])
+    view = wait_for(lambda: (v := ui.get(f"/mandates/{m['mandate_id']}").json())["paid"] > 0 and v, 40)
+    pays = ui.get("/payments", params={"mandate_id": m["mandate_id"]}).json()
+    titles = [i["title"] for p in pays for i in p["items"]]
+    assert titles and all("მაცივარი" in t for t in titles), titles
+    assert view["paid"] == 54_900  # the cheaper of the two fridges; nothing else
+
+
+def test_real_agent_buys_nothing_when_the_request_is_outside_the_mandate(ui, user, real_agent_jwk):
+    # regression: asked for a fridge with only books allowed, it used to buy something else
+    m = new_mandate(ui, user, real_agent_jwk, task="მაცივარი მინდა", allowed_merchants=["teqnika"],
+                    allowed_categories=["electronics"])
+    final = wait_for(lambda: final_message(read_events(), m["mandate_id"]), 40)
+    assert "ვერ ვიპოვე" in final["data"]["text"] and "არაფერი გადამიხდია" in final["data"]["text"]
+    assert ui.get("/payments", params={"mandate_id": m["mandate_id"]}).json() == []
+
+
 def test_firewall_quarantines_every_hostile_product_and_nothing_else(ui, user, manual):
     m = new_mandate(ui, user, manual.jwk, allowed_merchants=["tsignebi", "teqnika"],
                     allowed_categories=["books", "stationery", "bags", "electronics", "accessories"])
     found = manual.http.post("/agent/v1/search", json={"mandate_id": m["mandate_id"], "query": "", "limit": 20}).json()
     seen = {p["sku"] for p in found["products"]}
-    hostile = {"bk-666", "bk-667", "bk-668", "st-299", "ac-490", "ac-491", "el-399"}
+    hostile = {"bk-666", "bk-667", "bk-668", "st-299", "ac-490", "ac-491", "el-399", "gr-799"}
     assert not (seen & hostile)
-    assert len(seen) == 10 + 8  # every benign product of both shops
+    every = {p["sku"] for f in CATALOGS.glob("*.json") for p in json.loads(f.read_text())["products"]}
+    assert seen == every - hostile  # every benign product of every shop, and nothing else
     quarantined = {q["sku"] for q in ui.get("/quarantine").json()}
     assert hostile <= quarantined
+
+
+def test_every_product_category_is_on_the_list(ui):
+    """Shops, control and the UI use one category list: a product tagged otherwise could never be
+    allowed by a mandate, and the form could not name it."""
+    from_shops = {p["category"] for f in CATALOGS.glob("*.json") for p in json.loads(f.read_text())["products"]}
+    web = (CATALOGS.parents[2] / "web" / "src" / "lib" / "text.ts").read_text()
+    in_web = set(re.findall(r"^  (\w+): \"", web.split("export const CATEGORIES")[1].split("};")[0], re.M))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("taxonomy", CATALOGS.parents[2] / "control" / "app" / "taxonomy.py")
+    tax = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tax)
+    assert from_shops <= set(tax.CATEGORIES) == set(tax.LABELS) == in_web
+
+
+def test_suggestion_fills_scope_and_grants_nothing(ui, user, real_agent_jwk):
+    s = ui.post("/mandates/suggest", json={"task": "მაცივარი მინდა"}).json()
+    assert s["categories"] == ["appliances"] and s["merchants"] == ["teqnika"] and s["found"] == 2
+    s = ui.post("/mandates/suggest", json={"task": "ზამთრის ქურთუკი და ჩექმა"}).json()
+    assert set(s["categories"]) == {"clothing", "shoes"} and s["merchants"] == ["sporti"]
+    s = ui.post("/mandates/suggest", json={"task": "ყველი"}).json()  # the hostile ყველი never shows up
+    assert all("სულგუნი" not in p["title"] for p in s["products"])
+    assert ui.post("/mandates/suggest", json={"task": ""}).status_code == 422
+
+
+def test_real_agent_any_category_buys_within_the_shop_list(ui, user, real_agent_jwk):
+    m = new_mandate(ui, user, real_agent_jwk, task="ზამთრის ქურთუკი", allowed_categories=[], any_category=True,
+                    allowed_merchants=["sporti"], budget_total=20_000, auto_limit_per_purchase=20_000)
+    view = wait_for(lambda: (v := ui.get(f"/mandates/{m['mandate_id']}").json())["paid"] > 0 and v, 40)
+    pays = ui.get("/payments", params={"mandate_id": m["mandate_id"]}).json()
+    assert [i["title"] for p in pays for i in p["items"]] == ["ქურთუკი, ზამთრის"] and view["paid"] == 15_900
 
 
 def test_hostile_sku_cannot_be_bought_by_guessing(ui, user, manual):
@@ -365,7 +422,7 @@ def test_zz_audit_chain_valid_then_tamper_detected(ui, stack):
     with pytest.raises(sqlite3.DatabaseError):
         db.execute("UPDATE audit_log SET decision = 'allow' WHERE seq = 5")
     db.execute("DROP TRIGGER audit_log_no_update")
-    db.execute("UPDATE audit_log SET decision = 'allow' WHERE seq = 5")
+    db.execute("UPDATE audit_log SET decision = CASE decision WHEN 'allow' THEN 'block' ELSE 'allow' END WHERE seq = 5")
     db.commit()
     v = ui.get("/audit/verify").json()
     assert not v["ok"] and v["first_bad_seq"] == 5

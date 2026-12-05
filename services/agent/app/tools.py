@@ -20,7 +20,7 @@ from .signing import sign_closed_mandate
 TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "search_products",
-        "description": "Search both shops' catalogs (already filtered by the control layer's firewall). "
+        "description": "Search the shops' catalogs (already filtered by the control layer's firewall). "
                        "Returns products with merchant, sku, title, category, unit_price (tetri), stock.",
         "schema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "words to search for, Georgian or English; empty = all"},
@@ -34,7 +34,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "schema": {"type": "object", "properties": {
             "merchant": {"type": "string"},
             "items": {"type": "array", "items": {"type": "object", "properties": {
-                "sku": {"type": "string"}, "quantity": {"type": "integer", "minimum": 1}},
+                "sku": {"type": "string"}, "quantity": {"type": "integer", "minimum": 1},
+                "options": {"type": "object", "description": "the variant, if the product has variants, e.g. {\"ზომა\": \"42\"}"}},
                 "required": ["sku", "quantity"]}},
         }, "required": ["merchant", "items"]},
     },
@@ -54,6 +55,16 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "cart_hash": {"type": "string"},
             "max_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
         }, "required": ["cart_hash"]},
+    },
+    {
+        "name": "wait_for_price",
+        "description": "Wait until a product's price at its shop is at or under a target (tetri). "
+                       "Returns the product with reached=true, or reached=false when the time is up.",
+        "schema": {"type": "object", "properties": {
+            "merchant": {"type": "string"}, "sku": {"type": "string"},
+            "max_unit_price": {"type": "integer", "minimum": 1},
+            "max_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
+        }, "required": ["merchant", "sku", "max_unit_price"]},
     },
     {
         "name": "message_user",
@@ -140,7 +151,10 @@ class Tools:
                 "products": data["products"]}
 
     async def t_create_checkout(self, merchant: str, items: list[dict[str, Any]]) -> dict[str, Any]:
-        clean = [{"sku": str(i.get("sku")), "quantity": int(i.get("quantity", 1))} for i in items if isinstance(i, dict)]
+        clean = [{"sku": str(i.get("sku")), "quantity": int(i.get("quantity", 1))}
+                 | ({"options": {str(k): str(v) for k, v in i["options"].items()}}
+                    if isinstance(i.get("options"), dict) and i["options"] else {})
+                 for i in items if isinstance(i, dict)]
         status, data = await self.control.post(
             "/agent/v1/checkouts", {"mandate_id": self.state.mandate_id, "merchant": str(merchant), "items": clean})
         if status != 200:
@@ -177,6 +191,21 @@ class Tools:
             if time.monotonic() >= deadline:
                 return data | {"note": "still waiting"}
             await asyncio.sleep(self.poll_interval)
+
+    async def t_wait_for_price(self, merchant: str, sku: str, max_unit_price: int,
+                               max_seconds: int = 600) -> dict[str, Any]:
+        deadline = time.monotonic() + max(1, min(int(max_seconds), 600))
+        while True:
+            status, data = await self.control.post(
+                "/agent/v1/product", {"mandate_id": self.state.mandate_id, "merchant": str(merchant), "sku": str(sku)})
+            if status != 200:
+                return {"error": data.get("error", status), "message": data.get("message")}
+            product = data["product"]
+            if product["unit_price"] <= int(max_unit_price):
+                return {"reached": True, "product": product}
+            if time.monotonic() >= deadline:
+                return {"reached": False, "product": product}
+            await asyncio.sleep(max(self.poll_interval, 0.01))
 
     async def t_message_user(self, text: str) -> dict[str, Any]:
         status, _ = await self.control.post("/agent/v1/messages",

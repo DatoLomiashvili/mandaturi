@@ -76,6 +76,22 @@ class Stack:
         self.procs: dict[str, subprocess.Popen] = {}
 
     def start(self) -> Stack:
+        import socket
+
+        # processes from an earlier run may still be releasing their ports
+        deadline = time.time() + 15
+        ports = [PORTS[k] for k in ("control", "shops", "payment", "control_agent", "agent")]
+        def busy() -> list[int]:
+            out = []
+            for port in ports:
+                with socket.socket() as sock:
+                    if sock.connect_ex(("127.0.0.1", port)) == 0:
+                        out.append(port)
+            return out
+        while busy() and time.time() < deadline:
+            time.sleep(0.2)
+        if busy():
+            raise RuntimeError(f"ports still in use: {busy()}")
         envs = env_for(self.workdir)
         for name in ("shops", "payment", "control", "agent"):
             log = open(self.workdir / f"{name}.log", "w")

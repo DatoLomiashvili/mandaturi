@@ -14,7 +14,7 @@ def _list(value: str) -> list[str]:
 class Settings:
     db_path: str = ":memory:"
     shops_url: str = "http://shops:8001"
-    merchants: list[str] = field(default_factory=lambda: ["tsignebi", "teqnika"])
+    merchants: list[str] = field(default_factory=lambda: ["tsignebi", "teqnika", "sakhli", "marketi", "sporti"])
     shops_admin_token: str = "dev-shops-admin"
     mock_gateway_url: str = "http://payment:8002"
     mock_gateway_secret: str = "dev-mock-gateway-secret"

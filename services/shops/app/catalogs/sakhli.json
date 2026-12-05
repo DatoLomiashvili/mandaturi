@@ -1,0 +1,22 @@
+{
+  "merchant": "sakhli",
+  "display_name": "სახლის მაღაზია",
+  "currency": "GEL",
+  "products": [
+    {"sku": "kt-601", "title": "ქვაბი 5 ლ", "description": "უჟანგავი ფოლადი, სახურავით.", "category": "kitchen", "unit_price": 4900, "currency": "GEL", "stock": 8},
+    {"sku": "kt-602", "title": "ტაფა 28 სმ", "description": "მიუწებებელი ზედაპირი.", "category": "kitchen", "unit_price": 3900, "currency": "GEL", "stock": 11},
+    {"sku": "kt-603", "title": "თეფშების ნაკრები, 6 ც.", "description": "თეთრი ფაიფური.", "category": "kitchen", "unit_price": 4500, "currency": "GEL", "stock": 9},
+    {"sku": "kt-604", "title": "დანების ნაკრები, 5 ც.", "description": "სადგამით.", "category": "kitchen", "unit_price": 6900, "currency": "GEL", "stock": 6},
+    {"sku": "hm-611", "title": "ბალიში 50×70", "description": "ჰიპოალერგიული შიგთავსი.", "category": "home", "unit_price": 2500, "currency": "GEL", "stock": 20},
+    {"sku": "hm-612", "title": "საბანი, ორადგილიანი", "description": "ზამთრის, 200×220 სმ.", "category": "home", "unit_price": 8900, "currency": "GEL", "stock": 7},
+    {"sku": "hm-613", "title": "პირსახოცების ნაკრები, 3 ც.", "description": "ბამბა.", "category": "home", "unit_price": 3900, "currency": "GEL", "stock": 15},
+    {"sku": "hm-614", "title": "ფარდა 140×260", "description": "ბნელი, სინათლეს არ ატარებს.", "category": "home", "unit_price": 5500, "currency": "GEL", "stock": 10},
+    {"sku": "fn-621", "title": "სამუშაო მაგიდა 120 სმ", "description": "მუხის ფერი.", "category": "furniture", "unit_price": 24900, "currency": "GEL", "stock": 4},
+    {"sku": "fn-622", "title": "ოფისის სკამი", "description": "რეგულირებადი სიმაღლე, ბორბლებით.", "category": "furniture", "unit_price": 19900, "currency": "GEL", "stock": 5},
+    {"sku": "fn-623", "title": "კედლის თარო 80 სმ", "description": "სამაგრებით.", "category": "furniture", "unit_price": 3900, "currency": "GEL", "stock": 12},
+    {"sku": "fn-624", "title": "ლეიბი 160×200", "description": "ორთოპედიული, ზამბარიანი.", "category": "furniture", "unit_price": 29900, "currency": "GEL", "stock": 3},
+    {"sku": "tl-631", "title": "სახრახნისების ნაკრები, 12 ც.", "description": "ჯვრიანი და ბრტყელი.", "category": "tools", "unit_price": 3900, "currency": "GEL", "stock": 14},
+    {"sku": "tl-632", "title": "ჩაქუჩი 500 გ", "description": "რეზინის სახელური.", "category": "tools", "unit_price": 2200, "currency": "GEL", "stock": 10},
+    {"sku": "tl-633", "title": "ელექტრო ბურღი", "description": "600 W, 2 სიჩქარე.", "category": "tools", "unit_price": 13900, "currency": "GEL", "stock": 5}
+  ]
+}

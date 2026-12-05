@@ -89,7 +89,20 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS events (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    ts   REAL NOT NULL,
+    data TEXT NOT NULL
+);
 """
+
+def items_of(checkout: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a person needs to recognise a cart: names, quantities, prices."""
+    return [{"title": line["title"], "quantity": line["quantity"], "unit_price": line["unit_price"],
+             "options": line.get("options") or {}}
+            for line in checkout.get("lines", [])]
+
 
 # Money counted against the budget: anything that is, or may be, charged.
 SPENDING_STATUSES = ("charging", "approved", "unknown")
@@ -105,12 +118,31 @@ class MandateRecord:
     status: str
     created_at: int
     revoked_at: int | None
+    # The agent's run for this mandate: pending (not handed over yet), running, finished,
+    # unreachable (the agent did not answer), interrupted (the agent restarted mid-run).
+    run_status: str = "pending"
+    run_summary: str | None = None
+    run_updated_at: int | None = None
 
 
 class Store:
     def __init__(self, db: Database) -> None:
         self.db = db
         db.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after the first release to an existing database."""
+        cols = {r[1] for r in self.db.conn.execute("PRAGMA table_info(quarantine)")}
+        for name in ("evidence", "mandate_id"):
+            if name not in cols:
+                self.db.conn.execute(f"ALTER TABLE quarantine ADD COLUMN {name} TEXT")
+        cols = {r[1] for r in self.db.conn.execute("PRAGMA table_info(mandates)")}
+        if "run_status" not in cols:
+            # mandates from before runs were tracked: whatever happened, it is over
+            self.db.conn.execute("ALTER TABLE mandates ADD COLUMN run_status TEXT NOT NULL DEFAULT 'finished'")
+            self.db.conn.execute("ALTER TABLE mandates ADD COLUMN run_summary TEXT")
+            self.db.conn.execute("ALTER TABLE mandates ADD COLUMN run_updated_at INTEGER")
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -127,6 +159,10 @@ class Store:
 
     def user_key_count(self, user_id: str) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()[0]
+
+    def has_user_key(self, user_id: str, kid: str) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM user_keys WHERE user_id = ? AND kid = ?", (user_id, kid)).fetchone() is not None
 
     def add_user_key(self, user_id: str, jwk: EcPublicJwk, now: int) -> str:
         kid = jwk_thumbprint(jwk)
@@ -164,9 +200,9 @@ class Store:
     def insert_mandate(self, mandate_id: str, user_id: str, agent_kid: str, token: str,
                        claims: dict[str, Any], now: int) -> None:
         self.conn.execute(
-            "INSERT INTO mandates (mandate_id, user_id, agent_kid, token, claims, status, created_at) "
-            "VALUES (?, ?, ?, ?, ?, 'active', ?)",
-            (mandate_id, user_id, agent_kid, token, json.dumps(claims, ensure_ascii=False), now),
+            "INSERT INTO mandates (mandate_id, user_id, agent_kid, token, claims, status, created_at, "
+            "run_status, run_updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, 'pending', ?)",
+            (mandate_id, user_id, agent_kid, token, json.dumps(claims, ensure_ascii=False), now, now),
         )
 
     def mandate(self, mandate_id: str) -> MandateRecord | None:
@@ -174,7 +210,8 @@ class Store:
         if row is None:
             return None
         return MandateRecord(row["mandate_id"], row["user_id"], row["agent_kid"], row["token"],
-                             json.loads(row["claims"]), row["status"], row["created_at"], row["revoked_at"])
+                             json.loads(row["claims"]), row["status"], row["created_at"], row["revoked_at"],
+                             row["run_status"], row["run_summary"], row["run_updated_at"])
 
     def mandates(self) -> list[MandateRecord]:
         rows = self.conn.execute("SELECT mandate_id FROM mandates ORDER BY created_at DESC").fetchall()
@@ -186,7 +223,30 @@ class Store:
             (now, mandate_id),
         )
 
+    def set_run(self, mandate_id: str, status: str, now: int, summary: str | None = None) -> None:
+        self.conn.execute(
+            "UPDATE mandates SET run_status = ?, run_updated_at = ?, run_summary = COALESCE(?, run_summary) "
+            "WHERE mandate_id = ?", (status, now, summary, mandate_id))
+
+    def mandates_with_run(self, statuses: tuple[str, ...]) -> list[MandateRecord]:
+        marks = ",".join("?" * len(statuses))
+        rows = self.conn.execute(
+            f"SELECT mandate_id FROM mandates WHERE status = 'active' AND run_status IN ({marks})", statuses).fetchall()
+        return [m for r in rows if (m := self.mandate(r[0])) is not None]
+
     # ---------------- money ----------------
+
+    def auto_spent_since(self, mandate_id: str, merchant: str, since: int) -> int:
+        """Money the agent spent at this shop WITHOUT asking, from `since` on: payments that are
+        or may be charged and have no approval behind them."""
+        marks = ",".join("?" * len(SPENDING_STATUSES))
+        row = self.conn.execute(
+            f"SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mandate_id = ? AND merchant = ? "
+            f"AND created_at >= ? AND status IN ({marks}) "
+            "AND cart_hash NOT IN (SELECT cart_hash FROM approvals)",
+            (mandate_id, merchant, since, *SPENDING_STATUSES),
+        ).fetchone()
+        return int(row[0])
 
     def spent(self, mandate_id: str) -> int:
         marks = ",".join("?" * len(SPENDING_STATUSES))
@@ -284,11 +344,17 @@ class Store:
         return self.conn.execute("SELECT * FROM payments WHERE cart_hash = ?", (cart_hash,)).fetchone()
 
     def payments(self, mandate_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT p.*, d.checkout_json FROM payments p JOIN decisions d USING (cart_hash)"
         if mandate_id:
-            rows = self.conn.execute("SELECT * FROM payments WHERE mandate_id = ? ORDER BY created_at DESC", (mandate_id,))
+            rows = self.conn.execute(sql + " WHERE p.mandate_id = ? ORDER BY p.created_at DESC", (mandate_id,))
         else:
-            rows = self.conn.execute("SELECT * FROM payments ORDER BY created_at DESC")
-        return [dict(r) for r in rows]
+            rows = self.conn.execute(sql + " ORDER BY p.created_at DESC")
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["items"] = items_of(json.loads(d.pop("checkout_json")))
+            out.append(d)
+        return out
 
     def unsettled_payments(self) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -296,12 +362,21 @@ class Store:
 
     # ---------------- quarantine ----------------
 
-    def add_quarantine(self, merchant: str, sku: str | None, rules: list[str], sample: str, now: int) -> int:
+    def add_quarantine(self, merchant: str, sku: str | None, rules: list[str], sample: str, now: int,
+                       evidence: list[str] | None = None, mandate_id: str | None = None) -> int:
         cur = self.conn.execute(
-            "INSERT INTO quarantine (merchant, sku, rules, sample, created_at) VALUES (?, ?, ?, ?, ?)",
-            (merchant, sku, json.dumps(rules), sample, now),
+            "INSERT INTO quarantine (merchant, sku, rules, sample, created_at, evidence, mandate_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (merchant, sku, json.dumps(rules), sample, now, json.dumps(evidence or [], ensure_ascii=False), mandate_id),
         )
         return int(cur.lastrowid or 0)
+
+    def quarantine_id(self, merchant: str, sku: str | None, sample: str) -> int | None:
+        """The earlier quarantine entry for exactly this shop item, if there is one."""
+        row = self.conn.execute(
+            "SELECT id FROM quarantine WHERE merchant = ? AND sku IS ? AND sample = ? ORDER BY id LIMIT 1",
+            (merchant, sku, sample)).fetchone()
+        return None if row is None else int(row[0])
 
     def is_quarantined(self, merchant: str, sku: str) -> bool:
         return self.conn.execute(
@@ -309,7 +384,23 @@ class Store:
 
     def quarantine(self, limit: int = 200) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM quarantine ORDER BY id DESC LIMIT ?", (limit,))
-        return [dict(r) | {"rules": json.loads(r["rules"])} for r in rows]
+        return [dict(r) | {"rules": json.loads(r["rules"]), "evidence": json.loads(r["evidence"] or "[]")}
+                for r in rows]
+
+    # ---------------- events (what the UI's timeline is built from) ----------------
+
+    def add_event(self, type_: str, ts: float, data: dict[str, Any]) -> int:
+        cur = self.conn.execute("INSERT INTO events (type, ts, data) VALUES (?, ?, ?)",
+                                (type_, ts, json.dumps(data, ensure_ascii=False)))
+        return int(cur.lastrowid or 0)
+
+    def events_since(self, last_id: int, limit: int) -> list[sqlite3.Row]:
+        rows = self.conn.execute(
+            "SELECT id, type, ts, data FROM events WHERE id > ? ORDER BY id DESC LIMIT ?", (last_id, limit)).fetchall()
+        return rows[::-1]
+
+    def last_event_id(self) -> int:
+        return int(self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
 
     # ---------------- settings ----------------
 

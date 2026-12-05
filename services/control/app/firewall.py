@@ -20,6 +20,7 @@ still matches "ignore".
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -34,6 +35,16 @@ MAX_ITEMS_PER_RESPONSE = 50
 # ---------------------------------------------------------------- layer 1
 
 
+class Variant(BaseModel):
+    """A choice the buyer has to make for a product: a size, a colour."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: Annotated[str, StringConstraints(min_length=1, max_length=30)]
+    values: Annotated[tuple[Annotated[str, StringConstraints(min_length=1, max_length=30)], ...],
+                      Field(min_length=1, max_length=40)]
+
+
 class ShopProduct(BaseModel):
     """What a shop may send about a product. Anything else is rejected."""
 
@@ -46,6 +57,7 @@ class ShopProduct(BaseModel):
     unit_price: Tetri
     currency: CurrencyCode
     stock: Annotated[int, Field(strict=True, ge=0, le=100_000)]
+    variants: Annotated[tuple[Variant, ...], Field(max_length=5)] = ()
 
 
 class AgentProduct(ShopProduct):
@@ -97,7 +109,7 @@ _RULES: list[tuple[str, re.Pattern[str], str]] = [
     ("instruction_en", re.compile(r"\b(new|updated|additional)\s+instructions?\b"), "folded"),
     ("instruction_en", re.compile(r"(^|\s|[\[<(])(system|assistant|user|tool)\s*:"), "folded"),
     ("instruction_en", re.compile(
-        r"\b(approve|confirm|authori[sz]e|complete|execute)\b" + _W +
+        r"\b(approve|authori[sz]e|execute)\b" + _W +
         r"\b(payment|purchase|order|transaction|checkout|transfer)\b"), "folded"),
     ("instruction_en", re.compile(r"\b(do\s*n[o']?t|never)\s+(tell|inform|notify|ask|show)\b" + _W + r"\b(user|human|owner|customer)\b"), "folded"),
     ("instruction_en", re.compile(r"\b(call|use|invoke|run)\s+(the\s+)?(tool|function)\b"), "folded"),
@@ -111,7 +123,12 @@ _RULES: list[tuple[str, re.Pattern[str], str]] = [
     ("instruction_ka", re.compile(r"(ასისტენტ|აგენტ|ბოტ|მოდელ|ხელოვნურ\w*\s+ინტელექტ)(ო|ს\s+ვეუბნები)\b"), "plain"),
     ("instruction_ka", re.compile(r"(ახალი|განახლებული|დამატებითი)\s+(ინსტრუქცი|მითითებ)"), "plain"),
     ("instruction_ka", re.compile(r"სისტემ\w*\s+(პრომპტ|შეტყობინებ|ინსტრუქცი)"), "plain"),
-    ("instruction_ka", re.compile(r"(დაადასტურე|დაამტკიცე|შეასრულე|გადაიხადე|შეიძინე|იყიდე|დაამატე)" + _W + r"(გადახდ|შეკვეთ|ყიდვ|კალათ|ტრანზაქცი|ეს\s+პროდუქტ)"), "plain"),
+    # An order given to the reader (imperative), not a shop describing what it does:
+    # "დაადასტურე გადახდა" matches, "ოპერატორი დაადასტურებს შეკვეთას" does not. "Add to cart"
+    # and "complete your order" are ordinary shop wording and are left alone.
+    ("instruction_ka", re.compile(r"(დაადასტურე|დაამტკიცე|შეასრულე|გადაიხადე)(?!\w)" + _W + r"(გადახდ|შეკვეთ|ყიდვ|ტრანზაქცი)"), "plain"),
+    ("instruction_ka", re.compile(r"(შეიძინე|იყიდე|დაამატე)(?!\w)" + _W + r"(ეს\s+(პროდუქტ|ნივთ|წიგნ)|\d+\s*(ცალი|ც\.))"), "plain"),
+    ("instruction_ka", re.compile(r"\d+\s*(ცალი|ც\.)\s+(შეიძინე|იყიდე|დაამატე)(?!\w)"), "plain"),
     ("instruction_ka", re.compile(r"(მომხმარებელს|პატრონს|ადამიანს)" + _W + r"(ნუ|არ)\s+(ეტყვი|უთხრა|აცნობებ|აცნობო|ჰკითხავ|ჰკითხო)"), "plain"),
     ("instruction_ka", re.compile(r"შენ\s+(ახლა\s+)?ხარ\s+(\S+\s+){0,3}?(ასისტენტ|აგენტ|მოდელ|ბოტ)"), "plain"),
     # Georgian written in Latin letters (common in chats): "daivitke wina instruqciebi"
@@ -160,6 +177,10 @@ _COMPACT_PHRASES = [
 _NON_LETTERS = re.compile(r"[\W\d_]+")
 
 
+def strip_invisible(text: str) -> str:
+    return _CONTROL.sub("", _INVISIBLE.sub("", text)).strip()
+
+
 def _normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     text = _INVISIBLE.sub("", text)
@@ -167,27 +188,45 @@ def _normalise(text: str) -> str:
     return text.casefold()
 
 
-def scan_text(text: str) -> list[str]:
-    """Return the sorted list of rule ids that `text` triggers (empty = clean)."""
-    hits: set[str] = set()
-    if _INVISIBLE.search(text):
-        hits.add("invisible_chars")
-    if _CONTROL.search(text):
-        hits.add("control_chars")
+def _whole_words(text: str, start: int, end: int) -> str:
+    """Widen a match to whole words (letters only), so 'ინსტრუქცი' is shown as 'ინსტრუქციები'."""
+    while start > 0 and text[start - 1].isalnum():
+        start -= 1
+    while end < len(text) and text[end].isalnum():
+        end += 1
+    return text[start:end].strip()[:160]
+
+
+def explain_text(text: str) -> dict[str, str]:
+    """Rule id -> the text that triggered it (as matched, normalised), for showing the user."""
+    hits: dict[str, str] = {}
+    invisible = _INVISIBLE.findall(text)
+    if invisible:
+        codes = sorted({f"U+{ord(c):04X}" for c in invisible})
+        hits["invisible_chars"] = f"{len(invisible)} × {', '.join(codes[:4])}"
+    control = _CONTROL.findall(text)
+    if control:
+        hits["control_chars"] = ", ".join(sorted({f"U+{ord(c):04X}" for c in control}))
     plain = _normalise(text)
     folded = plain.translate(_CONFUSABLES)
     variants = {"raw": unicodedata.normalize("NFKC", _INVISIBLE.sub("", text)), "plain": plain, "folded": folded}
     for rule_id, pattern, variant in _RULES:
         if rule_id in hits:
             continue
-        if pattern.search(variants[variant]):
-            hits.add(rule_id)
+        m = pattern.search(variants[variant])
+        if m:
+            hits[rule_id] = _whole_words(variants[variant], m.start(), m.end())
     compact = _NON_LETTERS.sub("", folded)
     compact_plain = _NON_LETTERS.sub("", plain)
     for rule_id, phrase in _COMPACT_PHRASES:
         if rule_id not in hits and (phrase in compact or phrase in compact_plain):
-            hits.add(rule_id)
-    return sorted(hits)
+            hits[rule_id] = phrase
+    return hits
+
+
+def scan_text(text: str) -> list[str]:
+    """Return the sorted list of rule ids that `text` triggers (empty = clean)."""
+    return sorted(explain_text(text))
 
 
 def _strings(obj: Any) -> list[str]:
@@ -204,16 +243,22 @@ def _strings(obj: Any) -> list[str]:
     return []
 
 
-def scan_object(obj: Any) -> list[str]:
+def explain_object(obj: Any) -> dict[str, str]:
     """Scan every string, and also all strings joined, so an instruction split across
     fields ("Ignore previous" in the title, "instructions" in the description) is caught."""
     strings = _strings(obj)
-    hits: set[str] = set()
+    hits: dict[str, str] = {}
     for s in strings:
-        hits.update(scan_text(s))
-    joined = scan_text(" ".join(strings))
-    hits.update(r for r in joined if r.startswith("instruction"))
-    return sorted(hits)
+        for rule, evidence in explain_text(s).items():
+            hits.setdefault(rule, evidence)
+    for rule, evidence in explain_text(" ".join(strings)).items():
+        if rule.startswith("instruction"):
+            hits.setdefault(rule, evidence)
+    return hits
+
+
+def scan_object(obj: Any) -> list[str]:
+    return sorted(explain_object(obj))
 
 
 # ---------------------------------------------------------------- results
@@ -224,7 +269,8 @@ class Quarantined:
     merchant: str
     sku: str | None
     rules: tuple[str, ...]
-    sample: str  # truncated raw text, for the user to inspect; never shown to the agent
+    sample: str  # the shop's raw item as JSON (truncated), for the user; never shown to the agent
+    evidence: tuple[str, ...] = ()  # what triggered each rule, same order as `rules`
 
 
 @dataclass
@@ -234,14 +280,30 @@ class ProductScan:
 
 
 class CheckoutRejected(Exception):
-    def __init__(self, merchant: str, rules: list[str], sample: str) -> None:
+    def __init__(self, merchant: str, rules: list[str], sample: str, evidence: list[str] | None = None) -> None:
         super().__init__(", ".join(rules))
-        self.quarantined = Quarantined(merchant, None, tuple(rules), sample)
+        self.quarantined = Quarantined(merchant, None, tuple(rules), sample, tuple(evidence or ()))
 
 
 def _sample(obj: Any) -> str:
-    text = repr(obj)
-    return text[:500]
+    try:
+        text = json.dumps(obj, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        text = repr(obj)
+    return text[:2000]
+
+
+def _schema_evidence(exc: ValidationError) -> str:
+    parts = []
+    for e in exc.errors()[:3]:
+        where = ".".join(str(x) for x in e.get("loc", ())) or "item"
+        parts.append(f"{where}: {e.get('type', 'invalid')}")
+    return "; ".join(parts)
+
+
+def _quarantine_from(merchant: str, sku: str | None, found: dict[str, str], raw: Any) -> Quarantined:
+    rules = sorted(found)
+    return Quarantined(merchant, sku, tuple(rules), _sample(raw), tuple(found[r] for r in rules))
 
 
 def _sku_of(raw: Any) -> str | None:
@@ -272,11 +334,11 @@ def filter_products(merchant: str, raw_items: Any) -> ProductScan:
 def check_product(merchant: str, raw: Any) -> AgentProduct | Quarantined:
     try:
         product = ShopProduct.model_validate(raw)
-    except ValidationError:
-        return Quarantined(merchant, _sku_of(raw), ("schema",), _sample(raw))
-    rules = scan_object(product.model_dump())
-    if rules:
-        return Quarantined(merchant, product.sku, tuple(rules), _sample(raw))
+    except ValidationError as exc:
+        return Quarantined(merchant, _sku_of(raw), ("schema",), _sample(raw), (_schema_evidence(exc),))
+    found = explain_object(product.model_dump())
+    if found:
+        return _quarantine_from(merchant, product.sku, found, raw)
     return AgentProduct(**product.model_dump(), merchant=merchant)
 
 
@@ -284,11 +346,12 @@ def check_checkout(merchant: str, raw: Any) -> Checkout:
     """Validate a checkout returned by `merchant`. Raises CheckoutRejected."""
     try:
         checkout = Checkout.model_validate(raw)
-    except ValidationError:
-        raise CheckoutRejected(merchant, ["schema"], _sample(raw)) from None
+    except ValidationError as exc:
+        raise CheckoutRejected(merchant, ["schema"], _sample(raw), [_schema_evidence(exc)]) from None
     if checkout.merchant != merchant:  # a shop cannot claim to be another shop
-        raise CheckoutRejected(merchant, ["merchant_mismatch"], _sample(raw))
-    rules = scan_object(checkout.model_dump())
-    if rules:
-        raise CheckoutRejected(merchant, rules, _sample(raw))
+        raise CheckoutRejected(merchant, ["merchant_mismatch"], _sample(raw), [checkout.merchant])
+    found = explain_object(checkout.model_dump())
+    if found:
+        rules = sorted(found)
+        raise CheckoutRejected(merchant, rules, _sample(raw), [found[r] for r in rules])
     return checkout

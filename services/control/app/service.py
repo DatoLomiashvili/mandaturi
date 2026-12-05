@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from . import firewall, reasons
+from . import firewall, reasons, taxonomy
 from .audit import AuditLog
 from .config import Settings
 from .db import Database
@@ -52,9 +52,13 @@ from .payments.mock import MockGatewayAdapter
 from .policy import evaluate
 from .reasons import ReasonCode
 from .shops import ShopError, ShopGateway
-from .store import Store
+from .store import Store, items_of
 
 APPROVAL_TTL_SECONDS = 10 * 60
+AUTO_WINDOW_SECONDS = 10 * 60  # unasked payments at one shop within this time count together (D38)
+MAX_MANDATE_SECONDS = 30 * 24 * 3600  # a mandate may run for at most 30 days
+CLOCK_SKEW_SECONDS = 60
+DISPATCH_RETRY_SECONDS = 10
 STATEMENT_MAX_AGE = 5 * 60  # signed approvals/revocations must be fresh
 MOCK_TOKENS = ("tok_ok", "tok_declined", "tok_timeout")
 
@@ -65,6 +69,17 @@ class ControlError(Exception):
         self.status = status
         self.code = code
         self.message = message or code
+
+
+def _title_of(sample: str) -> str | None:
+    """The product's title from the firewall's stored copy, cleaned for display."""
+    try:
+        title = json.loads(sample).get("title")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(title, str):
+        return None
+    return firewall.strip_invisible(title)[:80] or None
 
 
 def order_id_for(cart_hash: str) -> str:
@@ -103,14 +118,20 @@ class Control:
             raise ControlError(403, "mandate_expired", reasons.mandate_expired())
         return record
 
-    def _quarantine(self, q: Quarantined, context: str) -> None:
+    def _quarantine(self, q: Quarantined, context: str, mandate_id: str | None = None) -> int:
         now = self.clock()
+        known = self.store.quarantine_id(q.merchant, q.sku, q.sample)
+        if known is not None:
+            return known  # the same item again: already stored, audited and shown once
         with self.db.transaction():
-            qid = self.store.add_quarantine(q.merchant, q.sku, list(q.rules), q.sample, now)
+            qid = self.store.add_quarantine(q.merchant, q.sku, list(q.rules), q.sample, now,
+                                            evidence=list(q.evidence), mandate_id=mandate_id)
             self._audit(f"shop:{q.merchant}", "firewall_quarantine", decision="block",
-                        reason_code=",".join(q.rules), ref=f"quarantine:{qid}",
+                        reason_code=",".join(q.rules), ref=f"quarantine:{qid}", mandate_id=mandate_id,
                         reason_text=f"{context}: {q.sku or '-'}")
-        self._emit("firewall_quarantine", id=qid, merchant=q.merchant, sku=q.sku, rules=list(q.rules), context=context)
+        self._emit("firewall_quarantine", id=qid, merchant=q.merchant, sku=q.sku, title=_title_of(q.sample),
+                   rules=list(q.rules), evidence=list(q.evidence), context=context, mandate_id=mandate_id)
+        return qid
 
     # ================================================================ keys
 
@@ -121,6 +142,8 @@ class Control:
             raise ControlError(400, "invalid_jwk") from exc
         now = self.clock()
         new_kid = jwk_thumbprint(key)
+        if self.store.has_user_key(user_id, new_kid):
+            return {"user_id": user_id, "kid": new_kid}  # the browser says hello on every load
         if self.store.user_key_count(user_id) > 0 and new_kid not in self.store.trusted_user_keys():
             # Trust on first use only. Any further key must be endorsed by an existing key.
             if not endorsement:
@@ -145,10 +168,20 @@ class Control:
             key = EcPublicJwk.model_validate(jwk)
         except ValidationError as exc:
             raise ControlError(400, "invalid_jwk") from exc
+        now = self.clock()
+        known = jwk_thumbprint(key) in self.store.agent_kids()
+        # The agent registers when it starts. Whatever it was running before is gone with it.
+        lost = [m for m in self.store.mandates_with_run(("running",)) if m.agent_kid == jwk_thumbprint(key)]
         with self.db.transaction():
-            kid = self.store.upsert_agent(name[:64], key, self.clock())
-            self._audit("agent", "agent_key_registered", ref=f"agent:{name[:64]} kid:{kid}")
+            kid = self.store.upsert_agent(name[:64], key, now)
+            if not known:
+                self._audit("agent", "agent_key_registered", ref=f"agent:{name[:64]} kid:{kid}")
+            for m in lost:
+                self.store.set_run(m.mandate_id, "interrupted", now)
         self._emit("agent_registered", name=name[:64], kid=kid)
+        for m in lost:
+            self._emit("agent_run", mandate_id=m.mandate_id, status="interrupted",
+                       mandate=self.mandate_view(m.mandate_id))
         return {"kid": kid}
 
     # ================================================================ mandates
@@ -167,6 +200,17 @@ class Control:
             raise ControlError(400, "unknown_agent_key", "cnf is not a registered agent key")
         if now >= mandate.exp:
             raise ControlError(400, "mandate_expired", reasons.mandate_expired())
+        if mandate.nbf > now + CLOCK_SKEW_SECONDS:
+            raise ControlError(400, "mandate_not_yet_valid",
+                               "მანდატი მომავალში იწყება. შეამოწმე, სწორია თუ არა მოწყობილობის საათი.")
+        if mandate.exp - now > MAX_MANDATE_SECONDS:
+            raise ControlError(400, "mandate_too_long", "მანდატის ვადა 30 დღეს ვერ გადააჭარბებს.")
+        unknown = [m for m in mandate.allowed_merchants if m not in self.shops.merchants]
+        if unknown:
+            raise ControlError(400, "unknown_merchant", f"ასეთი მაღაზია არ არის: {', '.join(unknown)}.")
+        unknown = [c for c in mandate.allowed_categories if c not in taxonomy.CATEGORIES]
+        if unknown:
+            raise ControlError(400, "unknown_category", f"ასეთი კატეგორია არ არის: {', '.join(unknown)}.")
         try:
             with self.db.transaction():
                 self.store.insert_mandate(mandate.mandate_id, mandate.user_id, agent_kid, token,
@@ -182,7 +226,9 @@ class Control:
         asyncio.get_running_loop().create_task(self._dispatch_to_agent(mandate.mandate_id))
         return self.mandate_view(mandate.mandate_id)
 
-    async def _dispatch_to_agent(self, mandate_id: str) -> None:
+    async def _dispatch_to_agent(self, mandate_id: str) -> bool:
+        """Hand the mandate to the agent. If the agent does not answer, the run is marked
+        unreachable; housekeeping tries again until the mandate ends (dispatch_waiting)."""
         try:
             async with httpx.AsyncClient(timeout=5, transport=self.agent_transport) as c:
                 r = await c.post(f"{self.settings.agent_url}/runs", json={"mandate_id": mandate_id},
@@ -190,7 +236,38 @@ class Control:
             ok = r.status_code in (200, 202)
         except httpx.HTTPError:
             ok = False
-        self._emit("agent_dispatch", mandate_id=mandate_id, ok=ok)
+        record = self.store.mandate(mandate_id)
+        status = "running" if ok else "unreachable"
+        changed = record is not None and record.run_status != status
+        with self.db.transaction():
+            self.store.set_run(mandate_id, status, self.clock())
+        if changed:
+            self._emit("agent_dispatch", mandate_id=mandate_id, ok=ok)
+            self._emit("agent_run", mandate_id=mandate_id, status=status, mandate=self.mandate_view(mandate_id))
+        return ok
+
+    async def dispatch_waiting(self) -> int:
+        """Try again for mandates the agent has not picked up. Returns how many were tried."""
+        now = self.clock()
+        n = 0
+        for m in self.store.mandates_with_run(("pending", "unreachable")):
+            if now >= m.claims["exp"] or now - (m.run_updated_at or 0) < DISPATCH_RETRY_SECONDS:
+                continue
+            n += 1
+            await self._dispatch_to_agent(m.mandate_id)
+        return n
+
+    async def run_again(self, mandate_id: str) -> dict:
+        """The user asks the agent to work on this mandate again (after it stopped or never started).
+        It grants nothing new: every payment still passes the same signed limits."""
+        record = self._active_mandate(mandate_id)
+        if record.run_status == "running":
+            raise ControlError(409, "agent_running", "აგენტი უკვე მუშაობს.")
+        with self.db.transaction():
+            self._audit("user", "agent_run_requested", mandate_id=mandate_id)
+        if not await self._dispatch_to_agent(mandate_id):
+            raise ControlError(502, "agent_unreachable", "აგენტი არ პასუხობს. ცოტა ხანში ისევ ვცდი.")
+        return self.mandate_view(mandate_id)
 
     async def revoke_mandate(self, mandate_id: str, token: str) -> dict:
         record = self.store.mandate(mandate_id)
@@ -228,6 +305,8 @@ class Control:
             "paid": self.store.paid(mandate_id),
             "created_at": record.created_at,
             "revoked_at": record.revoked_at,
+            "run": {"status": record.run_status, "summary": record.run_summary,
+                    "updated_at": record.run_updated_at},
         }
 
     # ================================================================ agent tools: shopping
@@ -247,17 +326,159 @@ class Control:
                 return m, None
 
         clean: list[AgentProduct] = []
+        blocked: list[dict] = []
         for m, raw in await asyncio.gather(*(one(m) for m in merchants)):
             if raw is None:
                 self._emit("shop_unavailable", merchant=m)
                 continue
             scan = firewall.filter_products(m, raw)
             for q in scan.quarantined:
-                self._quarantine(q, "search")
+                qid = self._quarantine(q, "search", mandate_id)
+                blocked.append({"id": qid, "sku": q.sku, "title": _title_of(q.sample), "merchant": q.merchant,
+                                "rules": list(q.rules)})
             clean.extend(scan.clean)
+        # one event for the whole search, carrying what the firewall stopped in it
         self._emit("agent_action", mandate_id=mandate_id, action="search", query=query[:100],
-                   category=category, results=len(clean))
+                   category=category, results=len(clean), shown=len(clean), blocked=blocked)
         return [p.model_dump() for p in clean]
+
+    # ================================================================ the form: scope from the request
+
+    async def suggest_scope(self, task: str) -> dict:
+        """Propose categories and shops for a request, BEFORE the user signs anything.
+
+        Two sources: what the shops actually sell under the request's words (titles that share a
+        stem with it), and category words in the request ("ტანსაცმელი"). Shop data passes the
+        firewall first; a quarantined product proposes nothing. The answer only fills in the form:
+        the user sees it, can change it, and signs. It grants nothing by itself.
+        """
+        task = task[:500]
+        search_words = taxonomy.words(task)
+        named = taxonomy.categories_named(task)
+        merchants = list(self.shops.merchants)
+
+        async def one(m: str, word: str | None, category: str | None) -> tuple[str, Any]:
+            try:
+                return m, await self.shops.search(m, word or "", category, 20)
+            except ShopError:
+                return m, None
+
+        jobs = [one(m, w, None) for m in merchants for w in search_words]
+        jobs += [one(m, None, c) for m in merchants for c in named]
+        seen: dict[tuple[str, str], dict[str, Any]] = {}
+        carriers: dict[str, set[str]] = {}
+        for m, raw in await asyncio.gather(*jobs):
+            if raw is None:
+                continue
+            for p in firewall.filter_products(m, raw).clean:
+                if p.category in named:
+                    carriers.setdefault(p.category, set()).add(m)
+                seen[(m, p.sku)] = p.model_dump()
+
+        # The same rules the offline agent buys by (matching.py), so the form proposes the
+        # scope of what would actually be bought, not of everything that shares a word.
+        matches: dict[tuple[str, str], dict[str, Any]] = {}
+        categories = set(named)
+        shops = {m for c in named for m in carriers.get(c, ())}
+        for part in taxonomy.parts(task):
+            found = taxonomy.pick(part, list(seen.values()))
+            if found.best is None:
+                continue
+            categories.add(found.best["category"])
+            for p in found.candidates:
+                if p["category"] == found.best["category"]:
+                    shops.add(p["merchant"])
+                    matches[(p["merchant"], p["sku"])] = p
+        found_products = sorted(matches.values(), key=lambda p: p["unit_price"])
+        return {
+            "categories": [c for c in taxonomy.CATEGORIES if c in categories],
+            "merchants": [m for m in merchants if m in shops],
+            "products": [{"title": p["title"], "merchant": p["merchant"], "category": p["category"],
+                          "unit_price": p["unit_price"]} for p in found_products[:6]],
+            "found": len(found_products),
+        }
+
+    async def shopping_options(self, task: str, answers: dict[str, str], max_price: int | None) -> dict:
+        """What the buyer sees BEFORE signing anything: which shops were checked, what was found
+        for each part of the request, what still has to be answered (a size, a price ceiling),
+        and what the firewall kept away. Deterministic, writes nothing, grants nothing: the
+        buyer picks from this list and signs for exactly those items (DECISIONS D44).
+        """
+        task = task[:500]
+        named = taxonomy.categories_named(task)
+        merchants = list(self.shops.merchants)
+
+        async def one(m: str, word: str | None, category: str | None) -> tuple[str, Any]:
+            try:
+                return m, await self.shops.search(m, word or "", category, 20)
+            except ShopError:
+                return m, None
+
+        jobs = [one(m, w, None) for m in merchants for w in taxonomy.words(task)]
+        jobs += [one(m, None, c) for m in merchants for c in named]
+        seen: dict[tuple[str, str], dict[str, Any]] = {}
+        blocked: dict[tuple[str, str | None], dict[str, Any]] = {}
+        looked: dict[str, set[str]] = {m: set() for m in merchants}
+        down: set[str] = set()
+        for m, raw in await asyncio.gather(*jobs):
+            if raw is None:
+                down.add(m)
+                continue
+            scan = firewall.filter_products(m, raw)
+            for q in scan.quarantined:
+                blocked[(m, q.sku)] = {"merchant": m, "sku": q.sku, "title": _title_of(q.sample), "rules": list(q.rules)}
+                looked[m].add(q.sku or "?")
+            for p in scan.clean:
+                seen[(m, p.sku)] = p.model_dump(mode="json")
+                looked[m].add(p.sku)
+
+        parts_out: list[dict[str, Any]] = []
+        asked: dict[str, list[str]] = {}
+        prices: list[int] = []
+        matched: dict[str, int] = {}
+        for part in taxonomy.parts(task):
+            found = taxonomy.pick(part, list(seen.values()))
+            candidates = []
+            for p in found.candidates[:8]:
+                problems = []
+                for v in p.get("variants", []):
+                    for value in v["values"]:
+                        if value not in asked.setdefault(v["name"], []):
+                            asked[v["name"]].append(value)
+                    want = answers.get(v["name"])
+                    if want and want not in v["values"]:
+                        problems.append(f"{v['name']} {want} არ აქვს")
+                if max_price is not None and p["unit_price"] > max_price:
+                    problems.append(f"{format_gel(max_price)}-ზე ძვირია")
+                prices.append(p["unit_price"])
+                matched[p["merchant"]] = matched.get(p["merchant"], 0) + 1
+                candidates.append({
+                    "merchant": p["merchant"], "sku": p["sku"], "title": p["title"],
+                    "description": p["description"], "category": p["category"], "unit_price": p["unit_price"],
+                    "variants": p.get("variants", []), "fits": not problems, "note": "; ".join(problems),
+                })
+            candidates.sort(key=lambda c: not c["fits"])  # what fits first; otherwise best match, then cheapest
+            fitting = [c for c in candidates if c["fits"]]
+            # nothing is pre-chosen while it is unclear which one (a category only), or while the
+            # first match still needs an answer (a size): the cheapest might be the children's pair
+            first = fitting[0] if fitting else None
+            open_question = first is not None and any(v["name"] not in answers for v in first["variants"])
+            recommended = (None if found.ambiguous or first is None or open_question
+                           else {"merchant": first["merchant"], "sku": first["sku"]})
+            parts_out.append({"part": part, "ambiguous": found.ambiguous, "candidates": candidates,
+                              "recommended": recommended})
+
+        questions = [{"id": name, "label": name, "choices": values} for name, values in asked.items()]
+        ceilings = sorted({-(-p // 1000) * 1000 for p in prices})  # round up to 10 ₾
+        return {
+            "task": task,
+            "parts": parts_out,
+            "questions": questions,
+            "price_choices": ceilings if len(ceilings) <= 4 else [ceilings[0], ceilings[len(ceilings) // 2], ceilings[-1]],
+            "shops": [{"merchant": m, "seen": len(looked[m]), "matched": matched.get(m, 0), "ok": m not in down}
+                      for m in merchants],
+            "blocked": list(blocked.values()),
+        }
 
     async def get_product(self, mandate_id: str, merchant: str, sku: str) -> dict:
         self._active_mandate(mandate_id)
@@ -267,7 +488,7 @@ class Control:
             raise ControlError(502, "shop_unavailable", str(exc)) from exc
         result = firewall.check_product(merchant, raw)
         if isinstance(result, Quarantined):
-            self._quarantine(result, "product")
+            self._quarantine(result, "product", mandate_id)
             raise ControlError(422, "product_quarantined")
         return result.model_dump()
 
@@ -277,10 +498,14 @@ class Control:
             raise ControlError(400, "invalid_items")
         clean_items = []
         for it in items:
-            sku, qty = it.get("sku"), it.get("quantity", 1)
+            sku, qty, options = it.get("sku"), it.get("quantity", 1), it.get("options") or {}
             if not isinstance(sku, str) or not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= 100:
                 raise ControlError(400, "invalid_items")
-            clean_items.append({"sku": sku[:64], "quantity": qty})
+            if not isinstance(options, dict) or len(options) > 5 or not all(
+                    isinstance(k, str) and isinstance(v, str) and 0 < len(k) <= 30 and 0 < len(v) <= 30
+                    for k, v in options.items()):
+                raise ControlError(400, "invalid_items")
+            clean_items.append({"sku": sku[:64], "quantity": qty} | ({"options": options} if options else {}))
         # Check every product in full (description included) before it can enter a cart:
         # checkout lines carry only titles, so a hostile product found by guessing its SKU
         # would otherwise slip through. Quarantined SKUs stay out for good.
@@ -293,23 +518,30 @@ class Control:
                 raise ControlError(404, "unknown_product", str(exc)) from exc
             checked = firewall.check_product(merchant, raw_product)
             if isinstance(checked, Quarantined):
-                self._quarantine(checked, "checkout")
+                self._quarantine(checked, "checkout", mandate_id)
                 raise ControlError(422, "checkout_rejected", f"{it['sku']} is quarantined")
         try:
             raw = await self.shops.create_checkout(merchant, clean_items)
             checkout = firewall.check_checkout(merchant, raw)
         except ShopError as exc:
+            if "choose " in str(exc):  # the product comes in sizes and none was given
+                raise ControlError(422, "variant_required", str(exc)) from exc
             raise ControlError(502, "shop_unavailable", str(exc)) from exc
         except CheckoutRejected as rej:
-            self._quarantine(rej.quarantined, "checkout")
+            self._quarantine(rej.quarantined, "checkout", mandate_id)
             raise ControlError(422, "checkout_rejected") from rej
         self._emit("agent_action", mandate_id=mandate_id, action="checkout", merchant=merchant,
-                   checkout_id=checkout.checkout_id, total=checkout.total, lines=len(checkout.lines))
+                   checkout_id=checkout.checkout_id, total=checkout.total, lines=len(checkout.lines),
+                   items=items_of(checkout.model_dump(mode="json")))
         return checkout.model_dump(mode="json")
 
     async def agent_message(self, mandate_id: str, text: str, final: bool) -> None:
         self._active_mandate_or_any(mandate_id)
-        self._emit("agent_message", mandate_id=mandate_id, text=text[:2000], final=final)
+        if final:
+            with self.db.transaction():
+                self.store.set_run(mandate_id, "finished", self.clock(), summary=text[:2000])
+        self._emit("agent_message", mandate_id=mandate_id, text=text[:2000], final=final,
+                   **({"mandate": self.mandate_view(mandate_id)} if final else {}))
 
     def _active_mandate_or_any(self, mandate_id: str) -> None:
         if self.store.mandate(mandate_id) is None:
@@ -317,14 +549,14 @@ class Control:
 
     # ================================================================ payments
 
-    async def _fresh_checkout(self, merchant: str, checkout_id: str) -> Checkout:
+    async def _fresh_checkout(self, merchant: str, checkout_id: str, mandate_id: str | None = None) -> Checkout:
         try:
             raw = await self.shops.get_checkout(merchant, checkout_id)
             checkout = firewall.check_checkout(merchant, raw)
         except ShopError as exc:
             raise ControlError(502, "checkout_unavailable", str(exc)) from exc
         except CheckoutRejected as rej:
-            self._quarantine(rej.quarantined, "checkout")
+            self._quarantine(rej.quarantined, "checkout", mandate_id)
             raise ControlError(422, "checkout_rejected") from rej
         for line in checkout.lines:
             if self.store.is_quarantined(merchant, line.sku):
@@ -356,15 +588,16 @@ class Control:
         if merchant not in self.shops.merchants:
             return self._bad_signature_outcome(mandate_id, "closed:unknown_merchant")
 
-        checkout = await self._fresh_checkout(merchant, checkout_id)
+        checkout = await self._fresh_checkout(merchant, checkout_id, mandate_id)
         now = self.clock()
         new_payment: str | None = None
         replayed = False
         with self.db.transaction():
             spent = self.store.spent(mandate_id)
+            recent_auto = self.store.auto_spent_since(mandate_id, checkout.merchant, now - AUTO_WINDOW_SECONDS)
             result = evaluate(record.token, closed_token, checkout, spent,
                               trusted_user_keys=self.store.trusted_user_keys(), now=now,
-                              revoked=record.status == "revoked")
+                              revoked=record.status == "revoked", recent_auto=recent_auto)
             d, cm = result.decision, result.closed_mandate
             if cm is None:
                 # bad signature: audited, but cannot claim a cart_hash (DECISIONS D13)
@@ -400,7 +633,9 @@ class Control:
             return self.outcome(cart_hash, replayed=True)
         self._emit("decision", mandate_id=mandate_id, cart_hash=cart_hash, decision=d.decision,
                    reason_code=str(d.reason_code), reason_text=d.reason_text_ka,
-                   total=checkout.total, merchant=checkout.merchant)
+                   total=checkout.total, merchant=checkout.merchant,
+                   payment_method=cm.payment_method if cm else None,
+                   items=items_of(checkout.model_dump(mode="json")))
         if cart_hash and d.decision == "ask":
             self._emit("approval_requested", approval=self._approval_view(cart_hash))
         if new_payment:
@@ -461,10 +696,15 @@ class Control:
             current = self.store.payment(req.order_id)
             if current is None or current["status"] in ("approved", "declined"):
                 return  # already settled by another path
+            if current["status"] == final:
+                return  # still unknown: said once, checked again later, not written again
             self.store.update_payment(req.order_id, final, now, confirmed.provider_ref, confirmed.detail[:200])
             self._audit("control", "payment_status", decision=final, mandate_id=row["mandate_id"],
                         reason_text=text, ref=f"order:{req.order_id} amount:{req.amount} provider:{adapter.name}")
+        dec = self.store.decision(row["cart_hash"])
+        items = items_of(json.loads(dec["checkout_json"])) if dec else []
         self._emit("payment", mandate_id=row["mandate_id"], order_id=req.order_id, cart_hash=row["cart_hash"],
+                   items=items, merchant=row["merchant"], provider=adapter.name,
                    status=final, amount=req.amount, text=text, mandate=self.mandate_view(row["mandate_id"]))
 
     async def reconcile(self, min_age: int = 3) -> int:
@@ -525,7 +765,7 @@ class Control:
 
         # Approve: re-run the policy on a freshly fetched checkout and current spend.
         try:
-            fresh = await self._fresh_checkout(dec["merchant"], dec["checkout_id"])
+            fresh = await self._fresh_checkout(dec["merchant"], dec["checkout_id"], record.mandate_id)
         except ControlError as exc:
             with self.db.transaction():
                 self.store.resolve_approval(approval_id, "failed", now, resolution=token, failure_code=exc.code)

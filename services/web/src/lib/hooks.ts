@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, CONTROL, type Approval, type AuditCheck, type ControlEvent, type MandateView, type QuarantineItem, type Wallet } from "./api";
+import { api, ApiError, CONTROL, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
 import { forgetKey, loadOrCreateKey, publicJwk, signJws, thumbprint } from "./crypto";
 
 export const USER_ID = "demo-user";
@@ -78,20 +78,23 @@ export function useControlState() {
   const [quarantine, setQuarantine] = useState<QuarantineItem[]>([]);
   const [audit, setAudit] = useState<AuditCheck | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [payments, setPayments] = useState<Payment[]>([]);
 
   const refresh = useCallback(async () => {
-    const [m, a, q, v, w] = await Promise.all([
+    const [m, a, q, v, w, p] = await Promise.all([
       api.get<MandateView[]>("/mandates"),
       api.get<Approval[]>("/approvals"),
       api.get<QuarantineItem[]>("/quarantine"),
       api.get<AuditCheck>("/audit/verify"),
       api.get<Wallet>("/wallet"),
+      api.get<Payment[]>("/payments"),
     ]);
     setMandates(m);
     setApprovals(a);
     setQuarantine(q);
     setAudit(v);
     setWallet(w);
+    setPayments(p);
   }, []);
 
   useEffect(() => {
@@ -104,7 +107,7 @@ export function useControlState() {
       setAudit((prev) => (prev ? { ...prev, head: e.data.head } : prev));
       return;
     }
-    setEvents((prev) => (prev.some((p) => p.id === e.id) ? prev : [e, ...prev].slice(0, 400)));
+    setEvents((prev) => (prev.some((p) => p.id === e.id) ? prev : [e, ...prev].slice(0, 1500)));
     if (pending.current === null) {
       pending.current = window.setTimeout(() => {
         pending.current = null;
@@ -113,7 +116,7 @@ export function useControlState() {
     }
   });
 
-  return { events, mandates, approvals, quarantine, audit, wallet, refresh, connected, setAudit };
+  return { events, mandates, approvals, quarantine, audit, wallet, payments, refresh, connected, setAudit };
 }
 
 export function useNow(intervalMs = 1000) {
@@ -123,4 +126,32 @@ export function useNow(intervalMs = 1000) {
     return () => window.clearInterval(t);
   }, [intervalMs]);
   return now;
+}
+
+export type ControlState = ReturnType<typeof useControlState>;
+
+// ---- a tiny hash router: "#/approval/apr-1" -> { name: "approval", id: "apr-1" }
+
+export type Route = { name: string; id?: string };
+
+function parse(hash: string): Route {
+  const [name, ...rest] = hash.replace(/^#\/?/, "").split("/");
+  return { name: name || "home", id: rest.length ? decodeURIComponent(rest.join("/")) : undefined };
+}
+
+export function useRoute() {
+  const [route, setRoute] = useState<Route>(() => parse(window.location.hash));
+  useEffect(() => {
+    const on = () => {
+      setRoute(parse(window.location.hash));
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return route;
+}
+
+export function go(name: string, id?: string) {
+  window.location.hash = id ? `/${name}/${encodeURIComponent(id)}` : `/${name}`;
 }

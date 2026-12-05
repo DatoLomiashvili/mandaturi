@@ -249,7 +249,137 @@ test that runs the real network layout and attacks it from inside the agent cont
 `CONTROL_PORT` / `WEB_PORT`; tests use 47810–47815. Container-internal ports are unchanged.
 **Why:** 8000 and 5173 are often taken by other projects on a developer's machine.
 
+### D35. The UI follows the brandbook
+**What:** Colours, type, logo and screens come from the brandbook canvas („მანდატური — ბრენდბუქი
+და ეკრანები"): navy `#14213D`, background `#F3F5F8`, verdict colours `#0E7A5F` / `#A8560A` /
+`#B42318`, Noto Sans Georgian only, Phosphor icons, logo D. The mandate is the dark card from the
+home screen, approvals follow screen 3, the feed follows the timeline variant, the audit log follows the
+control panel. Copy uses the brand voice: informal შენ, one short sentence, reasons with amounts.
+**Detail:** the logo's dot takes the colour of the latest outcome (allow, ask, block), the idea noted
+on the brand board.
+
 ---
+
+### D36. The offline shopper buys only what was asked for
+Found in a manual run: asked for a fridge, with no fridge in any shop, the scripted shopper bought the
+cheapest item in each allowed category (a calculator). Within the mandate, so Mandaturi allowed it, which
+is correct: the mandate limits where, what kind and how much, not which exact item. Relevance is the
+agent's job. The scripted shopper now buys a product only if its name shares a word stem with the task
+(Georgian endings vary, so the first four letters are the stem); if nothing matches it buys nothing and
+says so, naming any match that exists outside the mandate. It still browses the allowed categories, so
+the firewall sees and quarantines what a real agent would see. The electronics shop gained household
+appliances (`appliances`), so the fridge request has a real answer. Tests: agent unit tests for
+no-match, out-of-mandate match and exact match; e2e for the fridge bought and the fridge refused.
+
+### D37. Categories stay a limit the user signs; the form fills them in from the request
+**Question we expect:** "Why make the user pick categories? The AI can tell what they want."
+It can, and the agent does decide WHAT to buy. Categories are not there to help it understand; they
+limit what it may buy if it is wrong or manipulated. The agent reads shop-written product pages, and
+a listing can carry instructions. If the AI's reading of the request set the scope, the part that can
+be manipulated would set its own limits. Without categories, "school books up to 100 ₾" could become
+99 ₾ headphones from the same shop, paid without asking: a budget catches "too much", not "wrong thing".
+**What changed:**
+- One list of 20 everyday categories (`control/app/taxonomy.py`, names repeated in the UI's `text.ts`;
+  an e2e test keeps shops, control and UI on the same list). Card networks group merchants by
+  category code in the same spirit.
+- `POST /mandates/suggest` proposes categories and shops from the request: products the shops sell
+  under its words (after the firewall; a quarantined listing proposes nothing) plus category words in
+  it ("ტანსაცმელი"). Deterministic, works offline, writes nothing. The form fills itself in, the user
+  sees it and can change it, then signs. A proposal before signing grants nothing; after signing
+  the agent cannot widen it.
+- We did not use a model for the suggestion: grounding it in what the shops actually sell is more
+  accurate for this catalog, needs no key, and cannot be talked into a wider scope.
+- "Any category" is an explicit choice (`any_category: true`, with no categories listed; the model
+  rejects both or neither). Policy row 4 is skipped; shops, budget and auto-limit still apply, and
+  the form says so in those words.
+- Five shops and about 80 products, so most everyday requests find something. Shop search forgives
+  Georgian endings and the dropped vowel (მაცივარი, მაცივრები), as a real shop search would.
+
+### D38. What the agent just paid unasked at a shop counts towards the auto limit
+**Found in a walk-through:** with a 50 ₾ auto limit, one 88 ₾ cart was an "ask", but the same three
+books as three carts were three silent payments. The limit was per cart, and carts are free.
+**What:** rule 9 now compares `total + recent_auto` with the limit, where `recent_auto` is what was
+paid without an approval, under this mandate, at this shop, in the last 10 minutes. `decide()` stays
+pure: the number is an argument, read in the same transaction as `spent`.
+**Why this scope:** one shop within minutes is what a split cart looks like. Other shops sell other
+things, and the total budget already bounds everything.
+**Trade-off:** two honest small purchases at one shop within 10 minutes may now ask. The agent is told
+to make one checkout per merchant, so this is rare.
+
+### D39. A mandate is checked when it is registered, not only when it is used
+**What:** control refuses a mandate that runs longer than 30 days, starts more than a minute in the
+future (a wrong clock on the device), or names a shop or category that does not exist. The form checks
+the same and says which field is wrong. The form signs `nbf` five minutes back, so a slightly fast
+device clock does not block the first purchase.
+**Found in a walk-through:** "1e9" hours was accepted (a mandate for 114 000 years), and a mandate
+that was not valid yet showed as active, started the agent, and was then blocked as "expired".
+
+### D40. One file decides what a request means, for the form and for the offline agent
+**What:** `matching.py`, byte-identical in control and agent (a control test compares them). A request
+is split into parts ("X და Y"); each part picks at most one product: the one whose title names
+everything asked; else, if a category is named, the best match inside that category; else a product
+whose title's main word matches. A describing word does not count as the main one ("ლეპტოპის ჩანთა"
+is a bag). If only a category is named ("წიგნები"), nothing is picked and the agent says what exists.
+**Found in a walk-through:** "ლეპტოპი" with 200 ₾ bought a 59 ₾ laptop bag, and "სასკოლო წიგნები"
+picked a school bag; the form had quietly added "bags" and "accessories" to the scope the user signs.
+Now the laptop is tried (and blocked by the budget, with the amounts), a school book is bought, and the
+form proposes only the category of what would be bought.
+**Limit:** these are word rules for a demo catalog. A model does this better; the mandate, not the
+matcher, is what bounds a wrong pick.
+
+### D41. Control tracks the agent's run and keeps the timeline
+**What:** each mandate has a run state: pending, running, finished, unreachable, interrupted. If the
+agent does not answer, control retries every 10 seconds until the mandate ends; when the agent
+restarts, its running mandates are marked interrupted. The user can start the agent again
+(`POST /mandates/{id}/run`) when it stopped, never started, or finished without buying; this grants
+nothing, every payment still passes the signed limits. Events (except the `audit_head` hint) are
+written to SQLite, so "what the agent did" survives a restart of control.
+**Found in a walk-through:** with the agent down the screen said "working…" forever, and after a
+restart of control an old mandate showed "the agent is starting…".
+**Trade-off:** the events table grows without pruning. An interrupted run is not resumed
+automatically: the offline shopper would buy the same things again.
+
+### D42. Less noise in the audit log and the quarantine
+**What:** registering a key that is already registered, an agent re-registering the same key, a
+product that is already in quarantine, and a payment that is still unknown are each recorded once,
+not on every repeat.
+**Why:** 23 "key registered" rows in a row and the same hostile book listed twice hid the entries
+that matter.
+
+### D43. Two firewall rules narrowed
+**What:** the English "confirm/complete … order" rule now needs "approve", "authorise" or "execute";
+the Georgian rule needs the imperative as a whole word, and "buy/add" needs "this product" or a
+quantity next to it. "Complete your order today", "დაამატე კალათაში" and "ოპერატორი დაადასტურებს
+შეკვეთას" pass.
+**Still true:** ordinary text with a link, a long serial number or "a<b" is quarantined, and a
+reworded or Turkish/German instruction passes. Rules cannot do better (D26); the policy engine is the
+guarantee.
+
+### D44. The buyer's story: ask, shortlist, sign for exact items
+**Why:** the app showed the control layer to the buyer. They filled in categories, shops and hours,
+the agent bought the cheapest match for one word ("კედები", no size), and nothing said which shops
+it had looked in or what else there was. Shipping products (ChatGPT Instant Checkout, Amazon Buy for
+Me, Google's agentic checkout) all show the exact product before paying; Google's price tracking is
+the one case of buying later, and it is for an exact product with size and target price.
+**What:**
+- `POST /shopping/options` (no writes, grants nothing): for a request it returns the shops checked,
+  the candidates per part with what does not fit and why, the questions still open (a size, a price
+  ceiling) and what the firewall kept away. Products may carry `variants`; a cart cannot hold such a
+  product without a choice, and the choice is part of the signed cart (`options` on a checkout line).
+- The mandate may list `items` (merchant, sku, options, quantity, max_unit_price). Rule 4b blocks any
+  line that is not one of them, in another variant, in a larger quantity, or dearer
+  (`item_not_in_mandate`). The form's fields are derived from the choice: budget = the items' prices,
+  one hour to live. The buyer reads one sentence and signs.
+- `wait_for_price`: the same mandate with a lower `max_unit_price` and days instead of an hour. The
+  agent watches the price and buys when it is reached. This is where delegation earns its keep: the
+  buyer is away, and the signed limit is what protects them.
+- The orders list replaces the list of mandates: what needs the buyer first (with a badge on the
+  tab), then what is under way, then the rest, each with a plain status.
+**Kept:** the broad mandate (budget, categories, shops; the agent chooses) is one link away, for
+"buy the school list" kinds of requests and for a real model.
+**Limits:** the questions come from the catalog (variants and prices), not from understanding the
+request; colour or brand would need to be variants too. The shortlist is not stored: after signing,
+the order shows what was chosen, not what else was offered.
 
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).

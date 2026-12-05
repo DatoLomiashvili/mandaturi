@@ -15,6 +15,7 @@ import re
 
 import jwt
 import pytest
+from pydantic import ValidationError
 
 from app import reasons
 from app.mandates import OPEN_TYP, generate_private_key, public_jwk, trusted_key_entry
@@ -181,7 +182,25 @@ class TestRow4Category:
         open_tok, closed_tok, co = world.tokens(checkout=world.checkout(lines=lines))
         d = run(world, open_tok, closed_tok, co)
         assert (d.decision, d.reason_code) == ("block", ReasonCode.CATEGORY_NOT_ALLOWED)
-        assert "electronics" in d.reason_text_ka
+        assert "ელექტრონიკა" in d.reason_text_ka
+
+    def test_any_category_lets_every_category_through(self, world):
+        lines = [{"sku": "el-1", "title": "ყურსასმენი", "category": "electronics", "quantity": 1, "unit_price": 900}]
+        m = world.open_mandate(allowed_categories=(), any_category=True)
+        open_tok, closed_tok, co = world.tokens(checkout=world.checkout(lines=lines), mandate=m)
+        assert run(world, open_tok, closed_tok, co).decision == "allow"
+
+    def test_any_category_keeps_the_other_rows(self, world):
+        # "any category" lifts row 4 only: the shop list still holds
+        lines = [{"sku": "el-1", "title": "ყურსასმენი", "category": "electronics", "quantity": 1, "unit_price": 900}]
+        m = world.open_mandate(allowed_categories=(), any_category=True)
+        open_tok, closed_tok, co = world.tokens(checkout=world.checkout(merchant="sxva", lines=lines), mandate=m)
+        assert run(world, open_tok, closed_tok, co).reason_code == ReasonCode.MERCHANT_NOT_ALLOWED
+
+    @pytest.mark.parametrize("cats,anyc", [((), False), (("books",), True)])
+    def test_categories_or_any_never_both_or_neither(self, world, cats, anyc):
+        with pytest.raises(ValidationError):
+            world.open_mandate(allowed_categories=cats, any_category=anyc)
 
 
 # ---------------------------------------------------------------- row 4a
@@ -366,4 +385,4 @@ def test_every_reason_text_is_georgian(text):
 
 def test_reason_code_count_matches_policy_rows():
     # 10 rows + 2a + 4a; a new code must come with a new row and new tests
-    assert len(ReasonCode) == 12
+    assert len(ReasonCode) == 13

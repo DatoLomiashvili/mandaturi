@@ -31,15 +31,17 @@ def build_control(settings: Settings, **overrides) -> Control:
     store = Store(db)
     shops = overrides.pop("shops", None) or McpShopGateway(settings.shops_url, settings.merchants,
                                                            settings.shops_admin_token)
-    return Control(settings=settings, db=db, audit=audit, store=store, shops=shops, events=EventBus(), **overrides)
+    return Control(settings=settings, db=db, audit=audit, store=store, shops=shops, events=EventBus(store), **overrides)
 
 
 async def housekeeping(control: Control, every: float = 2.0) -> None:
-    """Expire approvals after 10 minutes; re-check payments whose outcome is unknown."""
+    """Expire approvals after 10 minutes; re-check payments whose outcome is unknown;
+    hand mandates to the agent that it has not picked up yet."""
     while True:
         try:
             control.expire_approvals()
             await control.reconcile()
+            await control.dispatch_waiting()
         except Exception:  # never let housekeeping die
             log.exception("housekeeping failed")
         await asyncio.sleep(every)

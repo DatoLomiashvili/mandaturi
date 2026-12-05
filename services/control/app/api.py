@@ -56,6 +56,16 @@ class AgentRegisterIn(_In):
     jwk: dict[str, Any]
 
 
+class SuggestIn(_In):
+    task: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+
+
+class OptionsIn(_In):
+    task: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    answers: dict[str, str] = Field(default_factory=dict, max_length=10)
+    max_price: Annotated[int, Field(strict=True, ge=1, le=100_000_000)] | None = None
+
+
 class SearchIn(_In):
     mandate_id: Id
     query: Annotated[str, StringConstraints(max_length=100)] = ""
@@ -73,6 +83,7 @@ class ProductIn(_In):
 class CheckoutItem(_In):
     sku: Id
     quantity: Annotated[int, Field(strict=True, ge=1, le=100)] = 1
+    options: dict[str, str] = Field(default_factory=dict, max_length=5)
 
 
 class CheckoutIn(_In):
@@ -150,6 +161,15 @@ def build_ui_app(control: Control) -> FastAPI:
         return control.store.agents()
 
     # ---- mandates
+    @app.post("/mandates/suggest")
+    async def suggest(body: SuggestIn) -> dict:
+        """Categories and shops for the form, from the request. A proposal; the user signs the mandate."""
+        return await control.suggest_scope(body.task)
+
+    @app.post("/shopping/options")
+    async def shopping_options(body: OptionsIn) -> dict:
+        return await control.shopping_options(body.task, body.answers, body.max_price)
+
     @app.post("/mandates")
     async def create_mandate(body: TokenIn) -> dict:
         return await control.register_mandate(body.token)
@@ -161,6 +181,10 @@ def build_ui_app(control: Control) -> FastAPI:
     @app.get("/mandates/{mandate_id}")
     def get_mandate(mandate_id: Id) -> dict:
         return control.mandate_view(mandate_id)
+
+    @app.post("/mandates/{mandate_id}/run")
+    async def run_again(mandate_id: str) -> dict:
+        return await control.run_again(mandate_id)
 
     @app.post("/mandates/{mandate_id}/revoke")
     async def revoke(mandate_id: Id, body: TokenIn) -> dict:

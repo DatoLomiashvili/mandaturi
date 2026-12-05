@@ -2,35 +2,39 @@
 @import "@fontsource/noto-sans-georgian/400.css";
 @import "@fontsource/noto-sans-georgian/500.css";
 @import "@fontsource/noto-sans-georgian/600.css";
-@import "@fontsource/noto-serif-georgian/500.css";
-@import "@fontsource/noto-serif-georgian/700.css";
+@import "@fontsource/noto-sans-georgian/700.css";
 
+/* Tokens from the brandbook ("მანდატური — ბრენდბუქი და ეკრანები"). */
 @theme {
-  --color-ink: #1a2230;
-  --color-ink-soft: #4a5566;
-  --color-ink-faint: #7b8594;
-  --color-stone: #e8ecef;
-  --color-paper: #ffffff;
-  --color-line: #d3d9df;
-  --color-allow: #2e7a4c;
-  --color-allow-tint: #e3f1e8;
-  --color-ask: #b9800f;
-  --color-ask-tint: #fbf1dc;
-  --color-block: #a8281f;
-  --color-block-tint: #f8e3e1;
-  --color-seal: #383c8c;
-  --color-seal-tint: #e6e7f5;
+  --color-ink: #14213d;        /* მელანი: text, logo, primary buttons, dark cards */
+  --color-ink-2: #22304f;      /* raised surface on a dark card */
+  --color-ink-on: #c9d2e3;     /* secondary text on a dark card */
+  --color-ink-tint: #e8ecf5;   /* a soft navy tile, for product pictures and quiet highlights */
+  --color-body: #344054;       /* body text */
+  --color-muted: #475467;      /* secondary text */
+  --color-faint: #667085;      /* captions, times */
+  --color-line: #e4e7ec;
+  --color-stone: #f3f5f8;      /* ფონი */
+  --color-paper: #ffffff;      /* ბარათი */
+  --color-allow: #0e7a5f;      /* დაშვება */
+  --color-allow-tint: #e7f3ef;
+  --color-allow-text: #0a5c48;
+  --color-ask: #a8560a;        /* დასტური */
+  --color-ask-tint: #fcefe0;
+  --color-ask-text: #8a4708;
+  --color-block: #b42318;      /* ბლოკი */
+  --color-block-tint: #fbe9e7;
+  --color-block-text: #912018;
 
   --font-sans: "Noto Sans Georgian", system-ui, sans-serif;
-  --font-serif: "Noto Serif Georgian", Georgia, serif;
 }
 
 html {
   background: var(--color-stone);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -39,19 +43,15 @@ html {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-seal);
+  outline: 2px solid var(--color-ink);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
-@keyframes stamp {
-  0% { transform: scale(1.35) rotate(-14deg); opacity: 0; }
-  60% { transform: scale(0.96) rotate(-6deg); opacity: 1; }
-  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
-}
-.stamp-in {
-  animation: stamp 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+/* The logo's dot takes the colour of the latest verdict. */
+.logo-dot {
+  transition: fill 300ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
-  .stamp-in { animation: none; transform: rotate(-8deg); }
+  .logo-dot { transition: none; }
 }

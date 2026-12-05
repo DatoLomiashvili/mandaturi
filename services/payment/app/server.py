@@ -43,7 +43,7 @@ class ChargeIn(BaseModel):
 def build_app(secret: str | None = None, timeout_delay: float | None = None, settle_delay: float | None = None) -> FastAPI:
     secret = secret or os.environ.get("MOCK_GATEWAY_SECRET", "dev-mock-gateway-secret")
     hold = timeout_delay if timeout_delay is not None else float(os.environ.get("MOCK_TIMEOUT_DELAY", "15"))
-    settle = settle_delay if settle_delay is not None else float(os.environ.get("MOCK_SETTLE_DELAY", "4"))
+    settle = settle_delay if settle_delay is not None else float(os.environ.get("MOCK_SETTLE_DELAY", "9"))
     app = FastAPI(title="Mock payment gateway (test tokens only)")
     charges: dict[str, dict] = {}
 

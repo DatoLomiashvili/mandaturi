@@ -13,12 +13,13 @@ Conversation is kept in a provider-neutral form:
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
+
+from .matching import parts, pick, words
 
 
 @dataclass(frozen=True)
@@ -150,13 +151,94 @@ class OpenAIProvider:
 # ====================================================================== scripted
 
 
-def _stems(text: str) -> set[str]:
-    return {w[:5].casefold() for w in re.findall(r"\w{4,}", text)}
+# What a payment or approval status means, for the shopper's report to the user.
+_APPROVAL_KA = {"denied": "არ დაადასტურე", "expired": "დასტურის ვადა გავიდა",
+                "failed": "დასტურის შემდეგ შემოწმება ვერ გაიარა"}
+_SETTLING = ("charging", "unknown")
+
+
+def _gel(tetri: int) -> str:
+    return f"{tetri // 100},{tetri % 100:02d} ₾"
+
+
+def _outcome(names: str, res: dict[str, Any]) -> str:
+    """One line of the report for one cart, from control's answer."""
+    payment = res.get("payment") or {}
+    approval = res.get("approval") or {}
+    if payment.get("status") == "approved":
+        return f"✓ {names} — გადახდილია ({payment.get('amount_text', '')})."
+    if res.get("decision") == "block":
+        return f"✗ {names} — დაიბლოკა: {res.get('reason_text', '')}"
+    if approval.get("status") in _APPROVAL_KA:
+        return f"✗ {names} — არ ვიყიდე: {_APPROVAL_KA[approval['status']]}."
+    if payment.get("status") == "declined":
+        return f"✗ {names} — ბანკმა უარყო."
+    if payment.get("status") in _SETTLING:
+        return f"… {names} — ბანკის პასუხს ჯერ ველოდები; თანხა დარეზერვებულია."
+    if approval.get("status") == "pending":
+        return f"… {names} — შენს დასტურს ელოდება."
+    if res.get("error"):
+        return f"✗ {names} — ვერ ვიყიდე ({res.get('message') or res['error']})."
+    return f"✗ {names} — ვერ ვიყიდე."
+
+
+WATCH_ROUNDS = 36  # how many waits one run makes while watching a price ...
+WATCH_SECONDS = 600  # ... of this long each (6 hours in all)
+
+
+def _buy_exact_items(claims: dict[str, Any], call: Any) -> Generator[ToolCall, dict[str, Any], None]:
+    """The user chose the exact items and signed for them: buy those, nothing else.
+    With wait_for_price, first wait until each is at or under the price the user set."""
+    items = list(claims["items"])
+    report: list[str] = []
+    if claims.get("wait_for_price"):
+        ready = []
+        for it in items:
+            res = yield call("wait_for_price", merchant=it["merchant"], sku=it["sku"],
+                             max_unit_price=it["max_unit_price"], max_seconds=1)
+            now = (res.get("product") or {}).get("unit_price")
+            if not res.get("reached") and now is not None:
+                yield call("message_user", text=f"„{it['title']}“ ახლა {_gel(now)} ღირს. ვაკვირდები და ვიყიდი, "
+                                                f"როცა {_gel(it['max_unit_price'])} ან ნაკლები გახდება.")
+            rounds = 0
+            while not res.get("reached") and not res.get("error") and rounds < WATCH_ROUNDS:
+                rounds += 1
+                res = yield call("wait_for_price", merchant=it["merchant"], sku=it["sku"],
+                                 max_unit_price=it["max_unit_price"], max_seconds=WATCH_SECONDS)
+            if res.get("reached"):
+                ready.append(it)
+            elif res.get("error"):
+                report.append(f"✗ {it['title']} — ფასს ვეღარ ვაკვირდები ({res.get('message') or res['error']}).")
+            else:
+                report.append(f"… {it['title']} — ფასი ჯერ არ ჩამოსულა {_gel(it['max_unit_price'])}-მდე. არაფერი გადამიხდია.")
+        items = ready
+    by_merchant: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        by_merchant.setdefault(it["merchant"], []).append(it)
+    for merchant, wanted in sorted(by_merchant.items()):
+        names = ", ".join(it["title"] for it in wanted)
+        res = yield call("create_checkout", merchant=merchant, items=[
+            {"sku": it["sku"], "quantity": it.get("quantity", 1), "options": it.get("options") or {}} for it in wanted])
+        co = res.get("checkout")
+        if not co:
+            report.append(f"✗ {names} — კალათა ვერ შეიქმნა ({res.get('message') or res.get('error')}).")
+            continue
+        res = yield call("pay", checkout_id=co["checkout_id"], payment_method="card")
+        waiting = res.get("decision") == "ask" or (res.get("payment") or {}).get("status") in _SETTLING
+        if waiting and res.get("cart_hash"):
+            res = yield call("wait_for_payment", cart_hash=res["cart_hash"])
+        report.append(_outcome(names, res))
+    yield call("finish", summary="\n".join(report) or "არაფერი გადამიხდია.")
 
 
 def shopper_plan(claims: dict[str, Any]) -> Generator[ToolCall, dict[str, Any], None]:
-    """A deterministic shopper: per allowed category, pick the in-stock product that best
-    matches the task words (cheapest on ties), one checkout per merchant, then pay."""
+    """A deterministic shopper for running without a model.
+
+    It buys only what the request names, one product per part of the request ("X და Y" is two
+    parts), using the rules in matching.py. If a part is not clear enough to choose a product
+    it buys nothing for it and says what it found. (A real model does this better; this
+    exists so the demo works offline and is predictable.)
+    """
     n = 0
 
     def call(name: str, **args: Any) -> ToolCall:
@@ -165,27 +247,59 @@ def shopper_plan(claims: dict[str, Any]) -> Generator[ToolCall, dict[str, Any], 
         return ToolCall(f"s{n}", name, args)
 
     task = str(claims.get("task", ""))
-    task_stems = _stems(task)
+    if claims.get("items"):
+        yield from _buy_exact_items(claims, call)
+        return
     merchants = set(claims.get("allowed_merchants", []))
+    categories = set(claims.get("allowed_categories", []))
+    any_category = claims.get("any_category") is True
     wants_credit = "განვადებ" in task and "credit" in claims.get("allowed_payment_methods", [])
-    yield call("message_user", text=f"ვიწყებ დავალებას: {task}")
 
-    picks: dict[str, dict[str, Any]] = {}
+    # 1. look through the mandate's categories, then search for every word of the request.
+    #    Everything it sees has passed the firewall.
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
     for category in claims.get("allowed_categories", []):
         res = yield call("search_products", category=category)
-        products = [p for p in res.get("products", []) if p.get("merchant") in merchants and p.get("stock", 0) > 0]
-        if not products:
+        seen.update({(p.get("merchant"), p.get("sku")): p for p in res.get("products", [])})
+    for word in words(task):
+        res = yield call("search_products", query=word)
+        seen.update({(p.get("merchant"), p.get("sku")): p for p in res.get("products", [])})
+    in_scope = [p for p in seen.values()
+                if p.get("merchant") in merchants and (any_category or p.get("category") in categories)]
+    elsewhere = [p for p in seen.values() if p not in in_scope]
+
+    # 2. one product per part of the request; note the parts that found nothing to buy
+    picks: dict[str, dict[str, Any]] = {}
+    notes: list[str] = []
+    for part in parts(task):
+        found = pick(part, in_scope)
+        if found.best and found.best.get("variants"):
+            names = ", ".join(v["name"] for v in found.best["variants"])
+            notes.append(f"„{found.best['title']}“ — {names} უნდა ვიცოდე. შეუკვეთე თავიდან და აირჩიე.")
             continue
-        best = min(products, key=lambda p: (-len(_stems(p["title"] + " " + p.get("description", "")) & task_stems),
-                                            p["unit_price"]))
-        picks[best["sku"]] = best
+        if found.best:
+            picks[found.best["sku"]] = found.best
+            continue
+        if found.ambiguous:
+            names = ", ".join(p["title"] for p in found.candidates[:4])
+            notes.append(f"„{part}“ — რომელი, ვერ გავიგე. არის: {names}. დააზუსტე და ახალი მანდატით ვიყიდი.")
+            continue
+        outside = pick(part, elsewhere)
+        if outside.best or outside.candidates:
+            names = ", ".join(sorted({p["title"] for p in outside.candidates[:4]}))
+            notes.append(f"„{part}“ — მანდატის მაღაზიებსა და კატეგორიებში ვერ ვიპოვე. სხვაგან არის: {names}. "
+                         "თუ გინდა, მანდატს ეს კატეგორია ან მაღაზია დაამატე.")
+        else:
+            notes.append(f"„{part}“ — ვერცერთ მაღაზიაში ვერ ვიპოვე.")
+
+    if not picks:
+        yield call("finish", summary="\n".join(notes or [f"„{task}“ — ვერცერთ მაღაზიაში ვერ ვიპოვე."])
+                   + "\nარაფერი გადამიხდია.")
+        return
 
     by_merchant: dict[str, list[dict[str, Any]]] = {}
     for p in picks.values():
         by_merchant.setdefault(p["merchant"], []).append(p)
-    if not by_merchant:
-        yield call("finish", summary="მანდატის ფარგლებში შესაფერისი პროდუქტი ვერ ვიპოვე.")
-        return
 
     report: list[str] = []
     for merchant, products in sorted(by_merchant.items()):
@@ -193,26 +307,15 @@ def shopper_plan(claims: dict[str, Any]) -> Generator[ToolCall, dict[str, Any], 
                          items=[{"sku": p["sku"], "quantity": 1} for p in products])
         co = res.get("checkout")
         if not co:
-            report.append(f"{merchant}: კალათა ვერ შეიქმნა ({res.get('error')}).")
+            report.append(f"✗ {', '.join(p['title'] for p in products)} — კალათა ვერ შეიქმნა.")
             continue
         names = ", ".join(line["title"] for line in co["lines"])
         res = yield call("pay", checkout_id=co["checkout_id"], payment_method="credit" if wants_credit else "card")
-        if res.get("decision") == "ask" and res.get("cart_hash"):
-            yield call("message_user", text=f"{names}: საჭიროა თქვენი დასტური — {res.get('reason_text', '')}")
+        waiting = res.get("decision") == "ask" or (res.get("payment") or {}).get("status") in _SETTLING
+        if waiting and res.get("cart_hash"):
             res = yield call("wait_for_payment", cart_hash=res["cart_hash"])
-        payment = res.get("payment") or {}
-        approval = res.get("approval") or {}
-        if payment.get("status") == "approved":
-            report.append(f"✓ {names} — გადახდილია ({payment.get('amount_text', '')}).")
-        elif res.get("decision") == "block":
-            report.append(f"✗ {names} — დაიბლოკა: {res.get('reason_text', '')}")
-        elif approval.get("status") in ("denied", "expired", "failed"):
-            report.append(f"✗ {names} — არ შესრულდა (დასტური: {approval.get('status')}).")
-        elif payment.get("status") == "declined":
-            report.append(f"✗ {names} — ბანკმა უარყო.")
-        else:
-            report.append(f"… {names} — სტატუსი: {payment.get('status') or res.get('error') or res.get('decision')}.")
-    yield call("finish", summary="\n".join(report))
+        report.append(_outcome(names, res))
+    yield call("finish", summary="\n".join(report + notes))
 
 
 class ScriptedProvider:
