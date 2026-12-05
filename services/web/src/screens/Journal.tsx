@@ -15,6 +15,10 @@ function describe(e: AuditEntry): string {
     return `${sku}: ${rules}`;
   }
   if (e.action === "policy_decision" || e.action === "approval_failed") return e.reason_text ?? AUDIT_ACTIONS[e.action];
+  if (e.action === "refund_requested" || e.action === "refund_status") {
+    const amount = e.ref?.match(/amount:(\d+)/)?.[1];
+    return `${e.action === "refund_status" ? e.reason_text ?? AUDIT_ACTIONS[e.action] : AUDIT_ACTIONS[e.action]}${amount ? ` ${gel(Number(amount))}` : ""}`;
+  }
   if (e.action === "payment_status") {
     const amount = e.ref?.match(/amount:(\d+)/)?.[1];
     return `${e.reason_text ?? ""}${amount ? ` ${gel(Number(amount))}` : ""}`;
@@ -54,7 +58,7 @@ const FILTERS: [Filter, string][] = [["all", "ყველა"], ["decisions", "
 
 function kindOf(e: AuditEntry): Filter {
   if (e.actor?.startsWith("shop:")) return "firewall";
-  if (e.action.startsWith("payment")) return "payments";
+  if (e.action.startsWith("payment") || e.action.startsWith("refund")) return "payments";
   if (e.action.startsWith("policy") || e.action.startsWith("approval")) return "decisions";
   return e.actor === "user" ? "you" : "all";
 }

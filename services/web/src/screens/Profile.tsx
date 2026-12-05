@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CheckCircle, HourglassMedium, Key, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
+import { Check, CheckCircle, HourglassMedium, Key, Prohibit, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
 import { Card, Label, Screen, TopBar } from "../components/ui";
 import { api } from "../lib/api";
 import type { ControlState, Signer } from "../lib/hooks";
@@ -29,7 +29,8 @@ export function Profile({ s, signer, keyState, resetKeys }: {
   const tokens: [string, string, string, typeof CheckCircle][] = [
     ["tok_ok", "ბანკი იხდის", "გადახდა მაშინვე გადის", CheckCircle],
     ["tok_declined", "ბანკი უარყოფს", "ბარათზე თანხა არ არის", XCircle],
-    ["tok_timeout", "ბანკი იგვიანებს", "პასუხი გვიან მოდის; თანხა რეზერვში რჩება", HourglassMedium],
+    ["tok_timeout", "ბანკი იგვიანებს", "ფული გადის, მაგრამ პასუხი და შეტყობინება არ მოდის; თავად ვეკითხები", HourglassMedium],
+    ["tok_expired", "ბანკი დუმს", "არც პასუხი, არც ფული: გადახდას ვადა გასდის და თანხა თავისუფლდება", Prohibit],
   ];
 
   return (
@@ -77,7 +78,7 @@ export function Profile({ s, signer, keyState, resetKeys }: {
               return (
                 <button key={t} onClick={() => api.put("/wallet", { provider: "mock", mock_token: t })} aria-pressed={on}
                         className={`flex w-full items-center gap-3 rounded-xl border-2 px-3 py-2.5 text-left ${on ? "border-ink bg-paper" : "border-transparent bg-stone hover:border-line"}`}>
-                  <Glyph size={22} className={t === "tok_ok" ? "text-allow" : t === "tok_declined" ? "text-block" : "text-ask"} aria-hidden />
+                  <Glyph size={22} className={t === "tok_ok" ? "text-allow" : t === "tok_declined" ? "text-block" : t === "tok_expired" ? "text-faint" : "text-ask"} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[14px] font-semibold">{label}</span>
                     <span className="block text-xs text-muted">{hint}</span>

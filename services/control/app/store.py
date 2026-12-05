@@ -89,6 +89,18 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS refunds (
+    refund_id   TEXT PRIMARY KEY,
+    order_id    TEXT NOT NULL REFERENCES payments(order_id),
+    mandate_id  TEXT NOT NULL,
+    amount      INTEGER NOT NULL CHECK (amount > 0),
+    status      TEXT NOT NULL CHECK (status IN ('requested', 'refunded', 'refused', 'unknown')),
+    reason      TEXT NOT NULL DEFAULT '',
+    statement   TEXT NOT NULL,
+    detail      TEXT,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -249,19 +261,58 @@ class Store:
         return int(row[0])
 
     def spent(self, mandate_id: str) -> int:
+        """What counts against the budget: everything that is or may be charged, minus what came back."""
         marks = ",".join("?" * len(SPENDING_STATUSES))
         row = self.conn.execute(
             f"SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mandate_id = ? AND status IN ({marks})",
             (mandate_id, *SPENDING_STATUSES),
         ).fetchone()
-        return int(row[0])
+        return int(row[0]) - self.refunded(mandate_id)
 
     def paid(self, mandate_id: str) -> int:
         row = self.conn.execute(
             "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mandate_id = ? AND status = 'approved'",
             (mandate_id,),
         ).fetchone()
+        return int(row[0]) - self.refunded(mandate_id)
+
+    def refunded(self, mandate_id: str) -> int:
+        """Money the bank confirmed it returned. A refund nobody answered ('unknown') is not counted:
+        until the bank says so, the money is still spent."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM refunds WHERE mandate_id = ? AND status = 'refunded'",
+            (mandate_id,),
+        ).fetchone()
         return int(row[0])
+
+    # ---------------- refunds ----------------
+
+    def insert_refund(self, **row: Any) -> None:
+        cols = ", ".join(row)
+        self.conn.execute(f"INSERT INTO refunds ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+    def update_refund(self, refund_id: str, status: str, now: int, detail: str) -> None:
+        self.conn.execute("UPDATE refunds SET status = ?, updated_at = ?, detail = ? WHERE refund_id = ?",
+                          (status, now, detail, refund_id))
+
+    def refund(self, refund_id: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM refunds WHERE refund_id = ?", (refund_id,)).fetchone()
+
+    def refunds_for_order(self, order_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT refund_id, order_id, amount, status, reason, detail, created_at, updated_at FROM refunds "
+            "WHERE order_id = ? ORDER BY created_at", (order_id,))
+        return [dict(r) for r in rows]
+
+    def refund_taken(self, order_id: str) -> int:
+        """What is already returned or being returned on one payment; a new refund cannot exceed the rest."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM refunds WHERE order_id = ? "
+            "AND status IN ('requested', 'refunded', 'unknown')", (order_id,)).fetchone()
+        return int(row[0])
+
+    def unsettled_refunds(self) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM refunds WHERE status IN ('requested', 'unknown')").fetchall()
 
     # ---------------- decisions ----------------
 
@@ -340,6 +391,13 @@ class Store:
     def payment(self, order_id: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM payments WHERE order_id = ?", (order_id,)).fetchone()
 
+    def payment_by_ref(self, provider_ref: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM payments WHERE provider_ref = ?", (provider_ref,)).fetchone()
+
+    def set_payment_ref(self, order_id: str, provider_ref: str, now: int) -> None:
+        self.conn.execute("UPDATE payments SET provider_ref = ?, updated_at = ? WHERE order_id = ?",
+                          (provider_ref, now, order_id))
+
     def payment_for_cart(self, cart_hash: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM payments WHERE cart_hash = ?", (cart_hash,)).fetchone()
 
@@ -353,6 +411,8 @@ class Store:
         for r in rows:
             d = dict(r)
             d["items"] = items_of(json.loads(d.pop("checkout_json")))
+            d["refunds"] = self.refunds_for_order(d["order_id"])
+            d["refunded"] = sum(x["amount"] for x in d["refunds"] if x["status"] == "refunded")
             out.append(d)
         return out
 

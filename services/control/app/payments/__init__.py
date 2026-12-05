@@ -1,3 +1,3 @@
-from .base import ChargeRequest, PaymentAdapter, PaymentResult, confirms
+from .base import ChargeRequest, PaymentAdapter, PaymentResult, RefundResult, confirms
 
-__all__ = ["ChargeRequest", "PaymentAdapter", "PaymentResult", "confirms"]
+__all__ = ["ChargeRequest", "PaymentAdapter", "PaymentResult", "RefundResult", "confirms"]

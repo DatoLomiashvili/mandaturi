@@ -116,21 +116,50 @@ class TestFlittAdapter:
 
 
 class TestMockAdapter:
-    async def test_signed_flow(self):
+    def adapter(self, gw, secret=GATEWAY_SECRET, token="tok_ok"):
+        return MockGatewayAdapter("http://gw", secret, token=lambda: token, callback_url="http://control/cb",
+                                  transport=gw.transport())
+
+    async def test_created_is_not_paid_until_the_status_says_so(self):
         gw = FakeGateway()
-        a = MockGatewayAdapter("http://gw", GATEWAY_SECRET, token=lambda: "tok_ok", transport=gw.transport())
-        assert (await a.charge(REQ)).status == "approved"
-        assert confirms(await a.status(REQ.order_id), REQ)
+        a = self.adapter(gw)
+        created = await a.charge(REQ)
+        assert created.status == "pending" and created.provider_ref
+        assert confirms(await a.status(REQ.order_id, created.provider_ref), REQ)
+        assert confirms(await a.status(REQ.order_id), REQ)  # found by our own order id too
 
     async def test_wrong_secret_is_unknown(self):
-        gw = FakeGateway()
-        a = MockGatewayAdapter("http://gw", "other-secret", token=lambda: "tok_ok", transport=gw.transport())
-        assert (await a.charge(REQ)).status == "unknown"
+        assert (await self.adapter(FakeGateway(), secret="other-secret").charge(REQ)).status == "unknown"
 
     async def test_timeout_is_unknown(self):
+        assert (await self.adapter(FakeGateway(), token="tok_timeout").charge(REQ)).status == "unknown"
+
+    async def test_another_orders_payment_does_not_confirm_this_one(self):
         gw = FakeGateway()
-        a = MockGatewayAdapter("http://gw", GATEWAY_SECRET, token=lambda: "tok_timeout", transport=gw.transport())
-        assert (await a.charge(REQ)).status == "unknown"
+        a = self.adapter(gw)
+        created = await a.charge(REQ)
+        assert (await a.status("some-other-order", created.provider_ref)).status == "unknown"
+
+    async def test_refund(self):
+        gw = FakeGateway()
+        a = self.adapter(gw)
+        created = await a.charge(REQ)
+        done = await a.refund(REQ.order_id, created.provider_ref, 500, "rf-1")
+        again = await a.refund(REQ.order_id, created.provider_ref, 500, "rf-1")
+        assert done.ok and done.returned_total == 500 and again.returned_total == 500
+        assert (await a.refund(REQ.order_id, None, 500, "rf-2")).ok is False
+
+
+def test_tetri_and_gel_convert_exactly():
+    from app.payments.mock import gel_to_tetri, tetri_to_gel
+
+    assert tetri_to_gel(4850) == 48.5 and tetri_to_gel(1) == 0.01 and tetri_to_gel(123456789) == 1234567.89
+    assert gel_to_tetri(48.5) == 4850 and gel_to_tetri(0.07) == 7 and gel_to_tetri(19.99) == 1999
+    assert all(gel_to_tetri(tetri_to_gel(n)) == n for n in range(0, 20000, 7))
+    assert gel_to_tetri(1.005) is None and gel_to_tetri(-1) is None and gel_to_tetri(True) is None
+    assert gel_to_tetri("abc") is None and gel_to_tetri(None) is None
+    with pytest.raises(ValueError):
+        tetri_to_gel(1.5)  # type: ignore[arg-type]
 
 
 def test_confirms_requires_amount_and_currency():

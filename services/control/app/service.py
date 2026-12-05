@@ -37,6 +37,7 @@ from .firewall import AgentProduct, CheckoutRejected, Quarantined
 from .mandates import (
     APPROVAL_TYP,
     ENDORSE_TYP,
+    REFUND_TYP,
     REVOKE_TYP,
     MandateError,
     jwk_thumbprint,
@@ -44,7 +45,7 @@ from .mandates import (
     verify_open_mandate,
     verify_user_statement,
 )
-from .models import ApprovalStatement, Checkout, EcPublicJwk, KeyEndorsement, RevokeStatement
+from .models import ApprovalStatement, Checkout, EcPublicJwk, KeyEndorsement, RefundStatement, RevokeStatement
 from .money import format_gel
 from .payments import ChargeRequest, PaymentAdapter, confirms
 from .payments.flitt import FlittAdapter
@@ -60,7 +61,7 @@ MAX_MANDATE_SECONDS = 30 * 24 * 3600  # a mandate may run for at most 30 days
 CLOCK_SKEW_SECONDS = 60
 DISPATCH_RETRY_SECONDS = 10
 STATEMENT_MAX_AGE = 5 * 60  # signed approvals/revocations must be fresh
-MOCK_TOKENS = ("tok_ok", "tok_declined", "tok_timeout")
+MOCK_TOKENS = ("tok_ok", "tok_declined", "tok_timeout", "tok_expired")
 
 
 class ControlError(Exception):
@@ -303,6 +304,7 @@ class Control:
             "claims": record.claims,
             "spent": self.store.spent(mandate_id),
             "paid": self.store.paid(mandate_id),
+            "refunded": self.store.refunded(mandate_id),
             "created_at": record.created_at,
             "revoked_at": record.revoked_at,
             "run": {"status": record.run_status, "summary": record.run_summary,
@@ -663,6 +665,8 @@ class Control:
                                 base_url=self.settings.flitt_base_url, transport=self.payment_transport)
         return MockGatewayAdapter(self.settings.mock_gateway_url, self.settings.mock_gateway_secret,
                                   token=lambda: wallet.get("mock_token", "tok_ok"),
+                                  callback_url=self.settings.payment_callback_url,
+                                  apikey=self.settings.mock_gateway_apikey, return_url=self.settings.web_url,
                                   transport=self.payment_transport)
 
     def _charge_request(self, row: Any) -> ChargeRequest:
@@ -678,48 +682,140 @@ class Control:
         req = self._charge_request(row)
         charged = await adapter.charge(req)
         with self.db.transaction():
+            if charged.provider_ref:
+                self.store.set_payment_ref(order_id, charged.provider_ref, self.clock())
             self._audit("gateway", "payment_charge_response", decision=charged.status,
                         mandate_id=row["mandate_id"], ref=f"order:{order_id}", reason_text=charged.detail[:200])
-        await self._confirm(row, req, adapter, first_result=charged.status)
+        await self._confirm(self.store.payment(order_id), req, adapter)
 
-    async def _confirm(self, row: Any, req: ChargeRequest, adapter: PaymentAdapter, first_result: str) -> None:
-        confirmed = await adapter.status(req.order_id)
+    async def _confirm(self, row: Any, req: ChargeRequest, adapter: PaymentAdapter) -> None:
+        """Ask the bank what happened and record it. This is the only place a payment becomes paid:
+        the create reply and the callback only say "go and ask"."""
+        confirmed = await adapter.status(req.order_id, row["provider_ref"])
         if confirms(confirmed, req):
             final = "approved"
         elif confirmed.status == "declined":
             final = "declined"
+        elif confirmed.status == "pending":
+            final = "charging"  # the bank has it and has not decided: wait for its callback, or ask again
         else:
             final = "unknown"
         now = self.clock()
-        text = {"approved": reasons.PAYMENT_APPROVED, "declined": reasons.PAYMENT_DECLINED}.get(final, reasons.PAYMENT_UNKNOWN)
+        text = {"approved": reasons.PAYMENT_APPROVED, "declined": reasons.PAYMENT_DECLINED,
+                "charging": reasons.PAYMENT_PENDING}.get(final, reasons.PAYMENT_UNKNOWN)
+        expired = final == "declined" and confirmed.detail == "expired"
+        if expired:
+            text = reasons.PAYMENT_EXPIRED
         with self.db.transaction():
             current = self.store.payment(req.order_id)
             if current is None or current["status"] in ("approved", "declined"):
                 return  # already settled by another path
-            if current["status"] == final:
-                return  # still unknown: said once, checked again later, not written again
-            self.store.update_payment(req.order_id, final, now, confirmed.provider_ref, confirmed.detail[:200])
+            waiting_said = current["status"] == final and (final != "charging" or current["detail"] != "reserved")
+            if waiting_said:
+                return  # still waiting or still unknown: said once, checked again later, not written again
+            self.store.update_payment(req.order_id, final, now, confirmed.provider_ref, confirmed.detail[:200] or final)
             self._audit("control", "payment_status", decision=final, mandate_id=row["mandate_id"],
                         reason_text=text, ref=f"order:{req.order_id} amount:{req.amount} provider:{adapter.name}")
         dec = self.store.decision(row["cart_hash"])
         items = items_of(json.loads(dec["checkout_json"])) if dec else []
         self._emit("payment", mandate_id=row["mandate_id"], order_id=req.order_id, cart_hash=row["cart_hash"],
                    items=items, merchant=row["merchant"], provider=adapter.name,
-                   status=final, amount=req.amount, text=text, mandate=self.mandate_view(row["mandate_id"]))
+                   status=final, amount=req.amount, text=text, expired=expired,
+                   mandate=self.mandate_view(row["mandate_id"]))
+
+    async def payment_callback(self, payment_id: str) -> bool:
+        """The bank says "something happened to this payment". It carries no status on purpose, and
+        anyone on the network could send it, so it changes nothing by itself: control asks the bank."""
+        row = self.store.payment_by_ref(payment_id)
+        with self.db.transaction():
+            self._audit("gateway", "payment_callback", mandate_id=row["mandate_id"] if row else None,
+                        ref=f"pay:{payment_id[:64]}", reason_text=None if row else "unknown payment id")
+        if row is None:
+            return False
+        await self._confirm(row, self._charge_request(row), self._adapter(row["provider"]))
+        return True
 
     async def reconcile(self, min_age: int = 3) -> int:
-        """Re-check payments whose outcome is not final. Returns how many were checked."""
+        """Re-check payments whose outcome is not final: a lost callback, a lost reply.
+        Returns how many were checked."""
         now = self.clock()
         n = 0
         for row in self.store.unsettled_payments():
-            # A "charging" row is normally being charged right now; give that call time to finish.
-            age_needed = 30 if row["status"] == "charging" else min_age
-            if now - row["updated_at"] < age_needed:
+            # A "charging" row without the bank's id is normally being created right now; give that
+            # call time to finish. With the id, the bank has it: ask if its callback does not come.
+            creating = row["status"] == "charging" and not row["provider_ref"]
+            if now - row["updated_at"] < (30 if creating else min_age):
                 continue
             n += 1
-            adapter = self._adapter(row["provider"])
-            await self._confirm(row, self._charge_request(row), adapter, first_result=row["status"])
+            await self._confirm(row, self._charge_request(row), self._adapter(row["provider"]))
+        for refund in self.store.unsettled_refunds():
+            if now - refund["updated_at"] >= min_age:
+                n += 1
+                await self._send_refund(refund["refund_id"])
         return n
+
+    # ================================================================ refunds
+
+    async def request_refund(self, order_id: str, token: str) -> dict:
+        """Money back on one payment, asked for by the user with their key. The agent cannot ask:
+        it has no user key, and this lives on the user's API only."""
+        pay = self.store.payment(order_id)
+        if pay is None:
+            raise ControlError(404, "unknown_payment")
+        record = self.store.mandate(pay["mandate_id"])
+        assert record is not None
+        now = self.clock()
+        try:
+            claims, owner = verify_user_statement(token, self.store.trusted_user_keys(), REFUND_TYP)
+            stmt = RefundStatement.model_validate(claims)
+        except (MandateError, ValidationError) as exc:
+            raise ControlError(403, "bad_signature", reasons.bad_signature()) from exc
+        if owner.user_id != record.user_id or stmt.order_id != order_id:
+            raise ControlError(403, "bad_signature", reasons.bad_signature())
+        if abs(now - stmt.iat) > STATEMENT_MAX_AGE:
+            raise ControlError(403, "stale_statement")
+        if pay["status"] != "approved":
+            raise ControlError(409, "not_paid", "ეს გადახდა არ შესრულებულა, დასაბრუნებელი არაფერია.")
+        refund_id = "rf-" + secrets.token_hex(8)
+        with self.db.transaction():  # the check and the reservation together: two requests cannot both fit
+            left = pay["amount"] - self.store.refund_taken(order_id)
+            amount = stmt.amount if stmt.amount is not None else left
+            if left <= 0 or amount > left:
+                raise ControlError(409, "nothing_to_refund",
+                                   f"დასაბრუნებელი დარჩა {format_gel(max(left, 0))}.")
+            self.store.insert_refund(refund_id=refund_id, order_id=order_id, mandate_id=pay["mandate_id"],
+                                     amount=amount, status="requested", reason=stmt.reason, statement=token,
+                                     detail=None, created_at=now, updated_at=now)
+            self._audit("user", "refund_requested", mandate_id=pay["mandate_id"], reason_text=stmt.reason[:200] or None,
+                        ref=f"order:{order_id} refund:{refund_id} amount:{amount}")
+        await self._send_refund(refund_id)
+        return self.refund_view(refund_id)
+
+    async def _send_refund(self, refund_id: str) -> None:
+        refund = self.store.refund(refund_id)
+        if refund is None or refund["status"] not in ("requested", "unknown"):
+            return
+        pay = self.store.payment(refund["order_id"])
+        result = await self._adapter(pay["provider"]).refund(pay["order_id"], pay["provider_ref"], refund["amount"], refund_id)
+        status = "refunded" if result.ok else "refused" if result.ok is False else "unknown"
+        text = {"refunded": reasons.REFUND_DONE, "refused": reasons.REFUND_REFUSED}.get(status, reasons.REFUND_UNKNOWN)
+        with self.db.transaction():
+            current = self.store.refund(refund_id)
+            if current is None or current["status"] == status or current["status"] in ("refunded", "refused"):
+                return
+            self.store.update_refund(refund_id, status, self.clock(), result.detail[:200])
+            self._audit("gateway", "refund_status", decision=status, mandate_id=refund["mandate_id"], reason_text=text,
+                        ref=f"order:{refund['order_id']} refund:{refund_id} amount:{refund['amount']}")
+        self._emit("refund", mandate_id=refund["mandate_id"], order_id=refund["order_id"], refund_id=refund_id,
+                   status=status, amount=refund["amount"], text=text, mandate=self.mandate_view(refund["mandate_id"]))
+
+    def refund_view(self, refund_id: str) -> dict:
+        r = self.store.refund(refund_id)
+        if r is None:
+            raise ControlError(404, "unknown_refund")
+        return {"refund_id": r["refund_id"], "order_id": r["order_id"], "mandate_id": r["mandate_id"],
+                "amount": r["amount"], "amount_text": format_gel(r["amount"]), "status": r["status"],
+                "detail": r["detail"]}
 
     # ================================================================ approvals
 
@@ -837,7 +933,7 @@ class Control:
             },
             "payment": None if pay is None else {
                 "order_id": pay["order_id"], "status": pay["status"], "amount": pay["amount"],
-                "amount_text": format_gel(pay["amount"]),
+                "amount_text": format_gel(pay["amount"]), "detail": pay["detail"],
             },
         }
 

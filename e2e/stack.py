@@ -43,11 +43,14 @@ def env_for(workdir: Path) -> dict[str, dict[str, str]]:
     common = {"PYTHONUNBUFFERED": "1"}
     return {
         "shops": common | {"SHOPS_ADMIN_TOKEN": "e2e-admin"},
-        "payment": common | {"MOCK_GATEWAY_SECRET": "e2e-gw", "MOCK_TIMEOUT_DELAY": "8", "MOCK_SETTLE_DELAY": "2"},
+        # no callback delay: API tests read the outcome straight after paying
+        "payment": common | {"MOCK_GATEWAY_SECRET": "e2e-gw", "MOCK_TIMEOUT_DELAY": "8", "MOCK_SETTLE_DELAY": "2",
+                             "MOCK_CALLBACK_DELAY": "0"},
         "control": common | {
             "CONTROL_DB_PATH": str(workdir / "control.sqlite3"),
             "SHOPS_URL": f"http://127.0.0.1:{PORTS['shops']}", "SHOPS_ADMIN_TOKEN": "e2e-admin",
             "MOCK_GATEWAY_URL": f"http://127.0.0.1:{PORTS['payment']}", "MOCK_GATEWAY_SECRET": "e2e-gw",
+            "PAYMENT_CALLBACK_URL": f"{UI_URL}/payments/callback",
             "AGENT_URL": f"http://127.0.0.1:{PORTS['agent']}", "AGENT_LINK_TOKEN": LINK, "AGENT_IP": AGENT_IP,
             "CONTROL_UI_PORT": str(PORTS["control"]), "CONTROL_AGENT_PORT": str(PORTS["control_agent"]),
             "WEB_ORIGINS": WEB_URL, "WEB_URL": WEB_URL, "PUBLIC_BASE_URL": UI_URL,

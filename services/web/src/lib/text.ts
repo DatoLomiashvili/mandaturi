@@ -122,6 +122,9 @@ export const WHY: Record<string, string> = {
   stale_statement: "მოწყობილობის საათი სერვერისას 5 წუთზე მეტით სცდება. გაასწორე საათი და სცადე თავიდან.",
   approval_expired: "დასტურის ვადა (10 წუთი) ამოიწურა.",
   approval_not_pending: "ამ მოთხოვნას პასუხი უკვე აქვს.",
+  not_paid: "ეს გადახდა არ შესრულებულა, დასაბრუნებელი არაფერია.",
+  nothing_to_refund: "ამ გადახდიდან დასაბრუნებელი აღარაფერია.",
+  unknown_payment: "ეს გადახდა ვერ მოიძებნა.",
   agent_unreachable: "აგენტი არ პასუხობს. ცოტა ხანში თავად ვცდი ხელახლა.",
   agent_running: "აგენტი უკვე მუშაობს.",
 };
@@ -142,6 +145,9 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   approval_failed: "დასტური ვერ შესრულდა",
   payment_charge_response: "ბანკის პასუხი",
   payment_status: "გადახდა გადამოწმდა",
+  payment_callback: "ბანკმა შეგვატყობინა, ვამოწმებ",
+  refund_requested: "თანხის დაბრუნება მოითხოვე",
+  refund_status: "თანხის დაბრუნება",
   wallet_updated: "გადახდის მეთოდი შეიცვალა",
   flitt_card_enrolled: "Flitt-ის სატესტო ბარათი მიება",
   demo_price_changed: "დემო: ფასი შეიცვალა",
@@ -152,7 +158,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 // Map any audit decision value onto one of the three verdict colours.
 export function verdictOf(decision: string | null): "allow" | "ask" | "block" | null {
   if (!decision) return null;
-  if (["allow", "approved"].includes(decision)) return "allow";
+  if (["allow", "approved", "refunded"].includes(decision)) return "allow";
   if (["ask", "unknown", "charging", "pending"].includes(decision)) return "ask";
   return "block";
 }
@@ -166,6 +172,9 @@ export const VERDICT_WORD: Record<string, string> = {
   charging: "მოწმდება",
   block: "ბლოკი",
   declined: "უარყოფა",
+  refunded: "დაბრუნდა",
+  refused: "უარი",
+  requested: "მოწმდება",
   denied: "უარყოფა",
 };
 

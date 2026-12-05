@@ -171,6 +171,8 @@ def _outcome(names: str, res: dict[str, Any]) -> str:
         return f"✗ {names} — დაიბლოკა: {res.get('reason_text', '')}"
     if approval.get("status") in _APPROVAL_KA:
         return f"✗ {names} — არ ვიყიდე: {_APPROVAL_KA[approval['status']]}."
+    if payment.get("status") == "declined" and payment.get("detail") == "expired":
+        return f"✗ {names} — ბანკმა არ უპასუხა და გადახდას ვადა გაუვიდა. თანხა არ ჩამოჭრილა."
     if payment.get("status") == "declined":
         return f"✗ {names} — ბანკმა უარყო."
     if payment.get("status") in _SETTLING:

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import {
+  ArrowUUpLeft,
   ChatCircleText,
   CheckCircle,
   CreditCard,
@@ -141,8 +142,17 @@ function buildSteps(events: ControlEvent[], m: MandateView, approvals: ControlSt
       if (ok) spentSoFar += d.amount;
       steps.push({
         key: `${e.id}`, tone: ok ? "allow" : d.status === "declined" ? "block" : "ask", icon: <CreditCard size={20} />, ts: e.ts,
-        title: <>{ok ? "გადავიხადე" : d.status === "declined" ? "ბანკმა უარყო" : "ბანკი არ პასუხობს"} <span className="num">{gel(d.amount)}</span></>,
-        body: ok ? "ბანკმა გადახდა დაადასტურა." : d.status === "declined" ? d.text : "თანხა დარეზერვებულია, სანამ ბანკი არ იტყვის, გავიდა თუ არა გადახდა. ვამოწმებ.",
+        title: <>{ok ? "გადავიხადე" : d.expired ? "გადახდას ვადა გაუვიდა" : d.status === "declined" ? "ბანკმა უარყო" : d.status === "charging" ? "ბანკს გავუგზავნე" : "ბანკი არ პასუხობს"} <span className="num">{gel(d.amount)}</span></>,
+        body: ok ? "ბანკს ვკითხე და დაადასტურა: გადახდილია." : d.status === "declined" ? d.text
+          : d.status === "charging" ? "ბანკმა გადახდა მიიღო. მის შეტყობინებას ველოდები და შემდეგ თავად გადავამოწმებ."
+          : "თანხა დარეზერვებულია, სანამ ბანკი არ იტყვის, გავიდა თუ არა გადახდა. ვამოწმებ.",
+      });
+    } else if (e.type === "refund") {
+      const back = d.status === "refunded";
+      steps.push({
+        key: `${e.id}`, tone: back ? "allow" : d.status === "refused" ? "block" : "ask", icon: <ArrowUUpLeft size={20} />, ts: e.ts,
+        title: <>{back ? "თანხა დაგიბრუნდა" : d.status === "refused" ? "ბანკმა დაბრუნებაზე უარი თქვა" : "დაბრუნება მოწმდება"} <span className="num">{gel(d.amount)}</span></>,
+        body: d.text,
       });
     } else if (e.type === "agent_message" && !d.final) {
       steps.push({ key: `${e.id}`, tone: "plain", icon: <ChatCircleText size={20} />, title: "აგენტი", ts: e.ts, body: d.text });
@@ -165,7 +175,8 @@ const HEAD: Record<string, string> = {
 };
 
 export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; signer: Signer | null }) {
-  const [busy, setBusy] = useState<"revoke" | "run" | null>(null);
+  const [busy, setBusy] = useState<"revoke" | "run" | "refund" | null>(null);
+  const [refunding, setRefunding] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const m = id ? s.mandates.find((x) => x.mandate_id === id) : s.mandates.filter(isActive)[0];
@@ -189,11 +200,29 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
   const working = active && (run === "running" || run === "pending");
   const payments = s.payments.filter((p) => p.mandate_id === m.mandate_id);
   // Starting again makes sense when the agent stopped or never started, or finished without buying.
-  const canRunAgain = active && !waiting && (stuck || (run === "finished" && m.spent === 0));
+  const canRunAgain = active && !waiting && (stuck || (run === "finished" && m.spent === 0 && !(m.refunded ?? 0)));
   const state = orderState(m, s.approvals, s.payments);
   const exact = (m.claims.items?.length ?? 0) > 0;
   // nothing left that the agent could still buy: revoking would change nothing
   const spentOut = exact && run === "finished" && m.spent >= m.claims.budget_total;
+
+  async function refund(orderId: string) {
+    if (!signer) return;
+    setBusy("refund");
+    setError(null);
+    try {
+      // like every decision of yours, the request is a statement signed by your key
+      const token = await signer.sign({ order_id: orderId, iat: nowSeconds() }, "mandaturi-refund+jwt");
+      const out = await api.post<{ status: string }>(`/payments/${orderId}/refund`, { token });
+      if (out.status === "refused") setError("ბანკმა თანხის დაბრუნებაზე უარი თქვა.");
+      await s.refresh();
+    } catch (e) {
+      setError(e instanceof ApiError ? why(e.code, e.message) : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+      setRefunding(null);
+    }
+  }
 
   async function act(kind: "revoke" | "run") {
     if (!m || (kind === "revoke" && !signer)) return;
@@ -225,7 +254,8 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
         <div className="flex items-center gap-3.5">
           <span className={`flex size-12 shrink-0 items-center justify-center rounded-full ${HEAD[state.tone]}`} aria-hidden>
             {state.tone === "allow" ? <CheckCircle size={28} weight="fill" /> : state.tone === "ask" ? <PauseCircle size={28} weight="fill" />
-              : state.tone === "block" ? <Prohibit size={28} weight="bold" /> : <MagnifyingGlass size={26} weight="bold" />}
+              : state.tone === "block" ? <Prohibit size={28} weight="bold" /> : (m.refunded ?? 0) > 0 ? <ArrowUUpLeft size={26} weight="bold" />
+              : <MagnifyingGlass size={26} weight="bold" />}
           </span>
           <div className="min-w-0">
             <p className="text-[22px] leading-tight font-bold">{state.label}</p>
@@ -267,10 +297,47 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
         </div>
       )}
 
-      {summary && state.label !== "ნაყიდია" && (
+      {summary && state.label !== "ნაყიდია" && !(m.refunded ?? 0) && (
         <Card className="mt-4 border-l-4 border-ink">
           <p className="text-xs text-muted">აგენტის ანგარიში</p>
           <p className="mt-1 whitespace-pre-line text-[14px] leading-relaxed">{summary}</p>
+        </Card>
+      )}
+
+      {payments.some((p) => p.status === "approved") && (
+        <Card className="mt-4">
+          <p className="text-xs text-muted">გადახდები</p>
+          <ul className="mt-2 space-y-3">
+            {payments.filter((p) => p.status === "approved").map((p) => {
+              const left = p.amount - p.refunded;
+              const pending = p.refunds.some((r) => r.status === "requested" || r.status === "unknown");
+              return (
+                <li key={p.order_id}>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 text-[14px]">{p.items.map((i) => `${i.title}${optionsText(i.options)}`).join(", ")}</span>
+                    <span className="shrink-0 text-[15px] font-bold num">{gel(p.amount)}</span>
+                  </div>
+                  {p.refunded > 0 && <p className="text-xs font-semibold text-allow-text num">დაბრუნდა {gel(p.refunded)}</p>}
+                  {pending && <p className="text-xs font-semibold text-ask-text">დაბრუნება მოწმდება…</p>}
+                  {left > 0 && !pending && (refunding === p.order_id ? (
+                    <div className="mt-2 rounded-xl bg-stone p-3">
+                      <p className="text-[13px]">დავაბრუნო {gel(left)}? ბანკს ვთხოვ, თანხა ბარათზე დაგიბრუნოს.</p>
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        <button onClick={() => setRefunding(null)} disabled={!!busy} className="rounded-lg bg-paper px-3 py-2 text-[13px] font-semibold">არა</button>
+                        <button onClick={() => refund(p.order_id)} disabled={!!busy || !signer} className="rounded-lg bg-ink px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50">
+                          {busy === "refund" ? "ვაბრუნებ…" : "დიახ, დააბრუნე"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button onClick={() => setRefunding(p.order_id)} disabled={!signer} className="mt-1 text-[13px] font-semibold text-ink underline disabled:opacity-50">
+                      თანხის დაბრუნება
+                    </button>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
         </Card>
       )}
 

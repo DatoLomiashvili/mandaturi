@@ -43,6 +43,9 @@ export function orderState(m: MandateView, approvals: Approval[], payments: Paym
     const why = asking.reason_code === "credit_requires_human" ? "განვადებაა" : "ლიმიტზე მეტია";
     return { group: "waiting", label: "გელოდება", tone: "ask", detail: `${gel(asking.total)} · ${why} · დაადასტურე ან უარი თქვი` };
   }
+  const back = m.refunded ?? 0;
+  if (back > 0 && m.paid === 0) return { group: "done", label: "თანხა დაბრუნდა", tone: "plain", detail: `${gel(back)} დაგიბრუნდა` };
+  if (back > 0) bought.detail += ` · ${gel(back)} დაბრუნდა`;
   if (!isActive(m)) {
     if (m.paid > 0) return bought;
     return m.status === "revoked"
@@ -57,7 +60,7 @@ export function orderState(m: MandateView, approvals: Approval[], payments: Paym
       const target = m.claims.items?.[0]?.max_unit_price;
       return { group: "active", label: "ელოდება ფასს", tone: "plain", detail: target ? `იყიდის ${gel(target)}-ზე ან იაფად · ${shortDate(m.claims.exp)}-მდე` : "" };
     }
-    return { group: "active", label: "მუშაობს…", tone: "plain", detail: "ეძებს და ყიდულობს" };
+    return { group: "active", label: "მუშაობს…", tone: "plain", detail: m.claims.items?.length ? "ყიდულობს, რაც აირჩიე" : "ეძებს და ყიდულობს" };
   }
   if (m.spent > m.paid) return { group: "active", label: "ბანკს ელოდება", tone: "ask", detail: `${gel(m.spent - m.paid)} დარეზერვებულია` };
   if (m.paid > 0) return bought;

@@ -361,7 +361,7 @@ def test_gateway_timeout_reconciled_without_double_charge(ui, user, manual):
     ui.put("/wallet", json={"provider": "mock", "mock_token": "tok_timeout"})
     co = manual.checkout(m["mandate_id"], [{"sku": "st-201", "quantity": 2}])
     out = manual.pay(manual.closed(m["mandate_id"], co))
-    assert out["payment"]["status"] in ("unknown", "approved")
+    assert out["payment"]["status"] in ("unknown", "charging", "approved")
     assert ui.get(f"/mandates/{m['mandate_id']}").json()["spent"] == 700  # counted while unknown
     settled = wait_for(lambda: manual.status(out["cart_hash"])["payment"]["status"] == "approved", 30)
     assert settled

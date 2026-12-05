@@ -34,6 +34,7 @@ OPEN_TYP = "mandaturi-open+jwt"
 CLOSED_TYP = "mandaturi-closed+jwt"
 APPROVAL_TYP = "mandaturi-approval+jwt"  # user approves/denies one "ask"
 REVOKE_TYP = "mandaturi-revoke+jwt"  # user revokes a mandate (kill switch)
+REFUND_TYP = "mandaturi-refund+jwt"  # user asks for money back on one payment
 ENDORSE_TYP = "mandaturi-key-endorse+jwt"  # an existing user key endorses a new one
 
 _DECODE_OPTIONS = {

@@ -381,6 +381,28 @@ the one case of buying later, and it is for an exact product with size and targe
 request; colour or brand would need to be variants too. The shortlist is not stored: after signing,
 the order shows what was chosen, not what else was offered.
 
+### D45. The bank is shaped like TBC E-Commerce, with a callback and refunds
+**Why:** the task asks for declined payments, callbacks and refunds, not only the happy path, and
+Georgian shops pay through local banks. The old mock answered "approved" in one synchronous call,
+which no bank does.
+**What:** the mock copies TBC's paths and fields: access token, create (answers `Created`), a callback
+that carries only `PaymentId`, status, cancel. Control's adapter is the one class to replace for TBC's
+sandbox. A payment is `charging` until control has ASKED the bank; the create reply and the callback
+only trigger the question. So a forged callback pays nothing, and a lost one is found by the
+housekeeping loop asking again. `Expired` frees the budget.
+**Refunds:** a statement signed by the user's key (`mandaturi-refund+jwt`), full or partial, sent as
+TBC's cancel with the refund id as idempotency key. The amount is reserved in the same transaction
+that checks what is left, and returns to the mandate's budget only when the bank confirms. A refund
+nobody answered stays `unknown`, keeps the money counted as spent, and is retried with the same id.
+The agent cannot ask for one: it has no user key and the endpoint is on the user's API.
+**Not TBC's API (our additions, listed in the README):** `test_token` in place of a saved card,
+`Idempotency-Key`, finding a payment by our order id when the create reply was lost, and the statuses
+`Refunded` / `PartiallyRefunded`.
+**Limits:** real TBC needs the customer on its page for the first payment and a saved card
+(`recId`) for the next; here the test token stands in for both. The shops are not told about a
+refund: they keep no orders. The Flitt adapter has no refund. Tetri become decimal GEL in two
+functions only (`tetri_to_gel`, `gel_to_tetri`), tested for exact round trips.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

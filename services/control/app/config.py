@@ -18,6 +18,9 @@ class Settings:
     shops_admin_token: str = "dev-shops-admin"
     mock_gateway_url: str = "http://payment:8002"
     mock_gateway_secret: str = "dev-mock-gateway-secret"
+    mock_gateway_apikey: str = "dev-mock-apikey"
+    # where the bank reaches control with its callback (inside the merchant network)
+    payment_callback_url: str = "http://control:8000/payments/callback"
     flitt_merchant_id: str = ""
     flitt_secret_key: str = ""
     flitt_base_url: str = "https://pay.flitt.com"
@@ -44,6 +47,8 @@ class Settings:
             shops_admin_token=e("SHOPS_ADMIN_TOKEN", d.shops_admin_token),
             mock_gateway_url=e("MOCK_GATEWAY_URL", d.mock_gateway_url),
             mock_gateway_secret=e("MOCK_GATEWAY_SECRET", d.mock_gateway_secret),
+            mock_gateway_apikey=e("MOCK_GATEWAY_APIKEY", d.mock_gateway_apikey),
+            payment_callback_url=e("PAYMENT_CALLBACK_URL", d.payment_callback_url),
             flitt_merchant_id=e("FLITT_MERCHANT_ID", ""),
             flitt_secret_key=e("FLITT_SECRET_KEY", ""),
             flitt_base_url=e("FLITT_BASE_URL", d.flitt_base_url),

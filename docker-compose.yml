@@ -21,6 +21,7 @@ x-secrets: &secrets
   AGENT_LINK_TOKEN: ${AGENT_LINK_TOKEN:-dev-agent-link-token}
   SHOPS_ADMIN_TOKEN: ${SHOPS_ADMIN_TOKEN:-dev-shops-admin}
   MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:-dev-mock-gateway-secret}
+  MOCK_GATEWAY_APIKEY: ${MOCK_GATEWAY_APIKEY:-dev-mock-apikey}
 
 services:
   control:
@@ -30,6 +31,8 @@ services:
       CONTROL_DB_PATH: /data/control.sqlite3
       SHOPS_URL: http://shops:8001
       MOCK_GATEWAY_URL: http://payment:8002
+      # where the mock bank posts its callback; inside the merchant network, never published
+      PAYMENT_CALLBACK_URL: http://control:8000/payments/callback
       AGENT_URL: http://agent:8003
       AGENT_IP: 172.31.250.10
       PUBLIC_BASE_URL: http://localhost:${CONTROL_PORT:-47800}
@@ -66,6 +69,7 @@ services:
     build: ./services/payment
     environment:
       MOCK_GATEWAY_SECRET: ${MOCK_GATEWAY_SECRET:-dev-mock-gateway-secret}
+      MOCK_GATEWAY_APIKEY: ${MOCK_GATEWAY_APIKEY:-dev-mock-apikey}
     expose: ["8002"]
     networks: [merchant]
 

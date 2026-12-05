@@ -11,6 +11,7 @@ from app.config import Settings
 from app.main import build_control
 from app.mandates import (
     APPROVAL_TYP,
+    REFUND_TYP,
     REVOKE_TYP,
     generate_private_key,
     public_jwk,
@@ -112,6 +113,12 @@ class Harness:
         claims = {"approval_id": approval_id, "cart_hash": cart, "decision": decision,
                   "iat": self.clock.now if iat is None else iat}
         return sign_user_statement(claims, key or self.user_key, APPROVAL_TYP)
+
+    def refund_token(self, order_id: str, amount: int | None = None, key: Any = None, iat: int | None = None) -> str:
+        claims = {"order_id": order_id, "iat": self.clock.now if iat is None else iat}
+        if amount is not None:
+            claims["amount"] = amount
+        return sign_user_statement(claims, key or self.user_key, REFUND_TYP)
 
     def revoke_token(self, mandate_id: str = "m-001", key: Any = None) -> str:
         return sign_user_statement({"mandate_id": mandate_id, "iat": self.clock.now}, key or self.user_key, REVOKE_TYP)

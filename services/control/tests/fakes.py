@@ -10,7 +10,6 @@ from typing import Any
 
 import httpx
 
-from app.payments.mock import SIG_HEADER, sign_body
 from app.shops import ShopError
 
 GATEWAY_SECRET = "test-gateway-secret"
@@ -94,42 +93,72 @@ class FakeShops:
 
 
 class FakeGateway:
-    """Behaves like services/payment: idempotent per order_id, signed responses."""
+    """Behaves like services/payment (TBC E-Commerce shape), with no delays: a tok_ok payment is
+    "Created" in the create reply and "Succeeded" as soon as it is asked about. Payments are kept
+    by our order id (merchantPaymentId), so a test can change one behind control's back."""
 
     def __init__(self, secret: str = GATEWAY_SECRET) -> None:
         self.secret = secret
         self.charges: dict[str, dict] = {}
         self.charge_calls = 0
-        self.timeout_then: str = "approved"  # what a tok_timeout charge becomes
-        self.tamper = False
+        self.cancel_calls = 0
+        self.timeout_then: str = "Succeeded"  # what a tok_timeout payment becomes
+        self.refuse_cancel = False
+        self.cancel_times_out = False
 
     def _reply(self, status: int, data: dict) -> httpx.Response:
-        body = json.dumps(data).encode()
-        sig = sign_body("wrong-secret" if self.tamper else self.secret, body)
-        return httpx.Response(status, content=body, headers={SIG_HEADER: sig, "content-type": "application/json"})
+        return httpx.Response(status, json=data)
+
+    def _view(self, c: dict) -> dict:
+        return {k: v for k, v in c.items() if not k.startswith("_")}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path == "/v1/charges":
+        path = request.url.path
+        if path == "/v1/tpay/access-token":
+            form = dict(x.split("=", 1) for x in request.content.decode().split("&"))
+            if form.get("client_secret") != self.secret:
+                return self._reply(401, {"status": 401, "detail": "invalid client credentials"})
+            return self._reply(200, {"access_token": "t0", "token_type": "Bearer", "expires_in": 86400})
+        if request.headers.get("authorization") != "Bearer t0":
+            return self._reply(401, {"status": 401})
+        if request.method == "POST" and path == "/v1/tpay/payments":
             self.charge_calls += 1
             body = json.loads(request.content)
-            oid = body["order_id"]
+            oid = body["merchantPaymentId"]
             if oid in self.charges:
-                return self._reply(200, self.charges[oid])
-            token = body["token"]
-            status = {"tok_ok": "approved", "tok_declined": "declined"}.get(token, "processing")
-            charge = {"charge_id": f"ch_{len(self.charges) + 1}", "order_id": oid, "amount": body["amount"],
-                      "currency": body["currency"], "status": status, "detail": token}
+                return self._reply(200, self._view(self.charges[oid]) | {"status": "Created"})
+            token = body["test_token"]
+            after = {"tok_ok": "Succeeded", "tok_declined": "Failed", "tok_expired": "Expired"}.get(token, "Created")
+            charge = {"payId": f"pay_{len(self.charges) + 1}", "merchantPaymentId": oid,
+                      "amount": body["amount"]["total"], "currency": body["amount"]["currency"],
+                      "status": after, "returnedAmount": 0, "resultCode": "expired" if token == "tok_expired" else token}
             self.charges[oid] = charge
             if token == "tok_timeout":
                 charge["status"] = self.timeout_then  # it went through, but the reply is lost
                 raise httpx.ReadTimeout("simulated timeout", request=request)
-            return self._reply(200, charge)
-        if request.method == "GET" and request.url.path.startswith("/v1/charges/"):
-            oid = request.url.path.rsplit("/", 1)[1]
-            if oid not in self.charges:
-                return httpx.Response(404, json={"error": "not_found"})
-            return self._reply(200, self.charges[oid])
+            return self._reply(200, self._view(charge) | {"status": "Created"})
+        if request.method == "GET" and path == "/v1/tpay/payments":
+            oid = request.url.params.get("merchantPaymentId")
+            return self._reply(200, self._view(self.charges[oid])) if oid in self.charges else self._reply(404, {})
+        if request.method == "GET" and path.startswith("/v1/tpay/payments/"):
+            found = [c for c in self.charges.values() if c["payId"] == path.rsplit("/", 1)[1]]
+            return self._reply(200, self._view(found[0])) if found else self._reply(404, {})
+        if request.method == "POST" and path.endswith("/cancel"):
+            self.cancel_calls += 1
+            found = [c for c in self.charges.values() if c["payId"] == path.split("/")[-2]]
+            if self.cancel_times_out:
+                raise httpx.ReadTimeout("simulated timeout", request=request)
+            if not found or self.refuse_cancel or found[0]["status"] not in ("Succeeded", "PartiallyRefunded"):
+                return self._reply(400, {"status": 400, "detail": "cannot be cancelled"})
+            c = found[0]
+            key = request.headers.get("idempotency-key")
+            if key not in c.setdefault("_cancelled", {}):
+                amount = json.loads(request.content).get("amount", c["amount"] - c["returnedAmount"])
+                c["returnedAmount"] = round(c["returnedAmount"] + amount, 2)
+                c["status"] = "Refunded" if c["returnedAmount"] == c["amount"] else "PartiallyRefunded"
+                c["_cancelled"][key] = {"payId": c["payId"], "status": c["status"], "returnedAmount": c["returnedAmount"]}
+            return self._reply(200, c["_cancelled"][key])
         return httpx.Response(404)
 
     def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self.handler)
+        return httpx.MockTransport(lambda request: self.handler(request))

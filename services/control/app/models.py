@@ -167,6 +167,15 @@ class ApprovalStatement(_Strict):
     iat: UnixTime
 
 
+class RefundStatement(_Strict):
+    """The user asks for money back on one payment. `amount` in tetri; omitted = everything left."""
+
+    order_id: Identifier
+    amount: PositiveTetri | None = None
+    reason: Annotated[str, StringConstraints(max_length=300)] = ""
+    iat: UnixTime
+
+
 class RevokeStatement(_Strict):
     mandate_id: Identifier
     iat: UnixTime

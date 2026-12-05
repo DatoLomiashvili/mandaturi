@@ -57,6 +57,7 @@ export type MandateView = {
   claims: MandateClaims;
   spent: number;
   paid: number;
+  refunded?: number;
   created_at: number;
   revoked_at: number | null;
   /** The agent's work on this mandate, as control tracks it. */
@@ -128,6 +129,9 @@ export type Payment = {
   payment_method: string;
   provider: string;
   status: "charging" | "approved" | "declined" | "unknown";
+  /** tetri the bank confirmed it returned on this payment, and every refund asked for */
+  refunded: number;
+  refunds: { refund_id: string; amount: number; status: "requested" | "refunded" | "refused" | "unknown"; created_at: number }[];
   provider_ref: string | null;
   detail: string | null;
   created_at: number;

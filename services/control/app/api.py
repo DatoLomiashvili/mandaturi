@@ -40,6 +40,13 @@ class TokenIn(_In):
     token: Token
 
 
+class CallbackIn(BaseModel):
+    """What TBC posts to the callback URL: the payment id and nothing else."""
+
+    model_config = ConfigDict(extra="ignore")
+    PaymentId: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
 class WalletIn(_In):
     provider: str
     mock_token: str | None = None
@@ -203,6 +210,17 @@ def build_ui_app(control: Control) -> FastAPI:
     @app.get("/payments")
     def payments(mandate_id: str | None = None) -> list[dict]:
         return control.store.payments(mandate_id)
+
+    @app.post("/payments/callback")
+    async def payment_callback(body: CallbackIn) -> dict:
+        # From the bank. Always 200: the bank learns nothing from the answer, and nothing is
+        # believed from the call; control asks the bank itself.
+        await control.payment_callback(body.PaymentId)
+        return {"ok": True}
+
+    @app.post("/payments/{order_id}/refund")
+    async def refund(order_id: str, body: TokenIn) -> dict:
+        return await control.request_refund(order_id, body.token)
 
     @app.get("/quarantine")
     def quarantine() -> list[dict]:

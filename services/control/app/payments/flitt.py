@@ -28,7 +28,7 @@ from typing import Any
 
 import httpx
 
-from .base import ChargeRequest, PaymentResult
+from .base import ChargeRequest, PaymentResult, RefundResult
 
 BASE_URL = "https://pay.flitt.com"
 TEST_MERCHANT_ID = "1549901"  # documented public test merchant (purchases)
@@ -144,7 +144,10 @@ class FlittAdapter:
         except (httpx.HTTPError, ValueError) as exc:
             return PaymentResult("unknown", detail=f"error: {type(exc).__name__}")
 
-    async def status(self, order_id: str) -> PaymentResult:
+    async def refund(self, order_id: str, provider_ref: str | None, amount: int, refund_id: str) -> RefundResult:
+        return RefundResult(False, detail="refunds are not implemented for Flitt in this build")
+
+    async def status(self, order_id: str, provider_ref: str | None = None) -> PaymentResult:
         params = {"order_id": order_id, "merchant_id": self.merchant_id, "version": API_VERSION}
         try:
             return self._result(await self._post("/api/status/order_id", params))

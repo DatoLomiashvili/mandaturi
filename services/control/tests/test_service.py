@@ -174,42 +174,123 @@ async def test_timeout_is_unknown_then_reconciled_without_double_charge(h):
     assert h.gateway.charge_calls == 1
 
 
-async def test_timeout_with_unknown_status_keeps_budget_reserved(h):
+async def test_timeout_while_the_bank_is_undecided_keeps_budget_reserved(h):
     h.control.set_wallet("mock", "tok_timeout")
-    h.gateway.timeout_then = "processing"
+    h.gateway.timeout_then = "Created"
     out = await h.buy()
-    assert out["payment"]["status"] == "unknown"
+    assert out["payment"]["status"] == "charging"  # the bank has it; nobody knows the outcome yet
     assert h.control.mandate_view("m-001")["spent"] == 1_800  # conservative
-    h.gateway.charges[out["payment"]["order_id"]]["status"] = "approved"
+    h.gateway.charges[out["payment"]["order_id"]]["status"] = "Succeeded"
     h.clock.now += 10
     assert await h.control.reconcile() == 1
     assert h.control.outcome(out["cart_hash"])["payment"]["status"] == "approved"
     assert h.gateway.charge_calls == 1
 
 
-async def test_forged_gateway_response_is_not_paid(h):
-    h.gateway.tamper = True
+async def test_a_bank_that_refuses_our_credentials_pays_nothing(h):
+    h.gateway.secret = "the bank changed it"
     out = await h.buy()
     assert out["payment"]["status"] == "unknown"
     assert h.control.mandate_view("m-001")["paid"] == 0
 
 
 async def test_amount_mismatch_is_not_paid(h):
-    out_before = h.gateway.handler
+    honest = h.gateway.handler
 
     def lying(request):
-        resp = out_before(request)
+        resp = honest(request)
         if request.method == "GET":
             import json as _j
             data = _j.loads(resp.content)
-            data["amount"] = 1  # gateway says approved, but for a different amount
+            data["amount"] = 0.01  # the bank says Succeeded, but for a different amount
             return h.gateway._reply(200, data)
         return resp
 
     h.gateway.handler = lying  # type: ignore[method-assign]
-    h.control.payment_transport = h.gateway.transport()
     out = await h.buy()
     assert out["payment"]["status"] == "unknown"
+
+
+# ---------------------------------------------------------------- the bank's callback
+
+
+async def test_a_callback_makes_control_ask_the_bank_and_only_then_pay(h):
+    out = await h.buy(items=[{"sku": "bk-101", "quantity": 1}])
+    oid = out["payment"]["order_id"]
+    # put the payment back to "the bank has not decided", as with a real, slow bank
+    h.gateway.charges[oid]["status"] = "Created"
+    h.control.store.update_payment(oid, "charging", h.clock.now, None, "Created")
+    pay_id = h.gateway.charges[oid]["payId"]
+
+    assert await h.control.payment_callback(pay_id)  # a callback while the bank still says Created
+    assert h.control.store.payment(oid)["status"] == "charging"  # a callback alone pays nothing
+    h.gateway.charges[oid]["status"] = "Succeeded"
+    assert await h.control.payment_callback(pay_id)
+    assert h.control.store.payment(oid)["status"] == "approved"
+    assert not await h.control.payment_callback("pay_made_up")
+    assert audit_actions(h).count("payment_callback") == 3
+
+
+async def test_a_lost_callback_is_found_by_asking_again_and_expiry_frees_the_budget(h):
+    h.control.set_wallet("mock", "tok_expired")
+    h.gateway.charges.clear()
+    out = await h.buy()
+    oid = out["payment"]["order_id"]
+    assert out["payment"]["status"] == "declined"  # Expired: nothing was paid, the money is free again
+    assert h.control.mandate_view("m-001")["spent"] == 0
+    assert h.control.store.payment(oid)["detail"] == "expired" and out["payment"]["detail"] == "expired"
+
+
+# ---------------------------------------------------------------- refunds
+
+
+async def test_refund_needs_the_users_signature_and_returns_the_money_to_the_budget(h):
+    out = await h.buy(items=[{"sku": "bk-101", "quantity": 2}])  # 3 600
+    oid = out["payment"]["order_id"]
+    stranger = generate_private_key()
+    for bad in (h.refund_token(oid, key=stranger), h.refund_token("mnd-other"), h.refund_token(oid, iat=h.clock.now - 3600)):
+        with pytest.raises(ControlError):
+            await h.control.request_refund(oid, bad)
+    assert h.gateway.cancel_calls == 0
+
+    part = await h.control.request_refund(oid, h.refund_token(oid, amount=1_000))
+    assert part["status"] == "refunded" and part["amount"] == 1_000
+    view = h.control.mandate_view("m-001")
+    assert (view["paid"], view["spent"], view["refunded"]) == (2_600, 2_600, 1_000)
+    with pytest.raises(ControlError) as err:  # more than is left on this payment
+        await h.control.request_refund(oid, h.refund_token(oid, amount=3_000))
+    assert err.value.code == "nothing_to_refund"
+    rest = await h.control.request_refund(oid, h.refund_token(oid))  # no amount: everything that is left
+    assert rest["amount"] == 2_600 and h.control.mandate_view("m-001")["spent"] == 0
+    assert h.control.store.payments()[0]["refunded"] == 3_600
+    assert audit_actions(h).count("refund_requested") == 2 and audit_actions(h).count("refund_status") == 2
+
+
+async def test_refund_the_bank_refuses_or_does_not_answer_returns_nothing(h):
+    out = await h.buy()
+    oid = out["payment"]["order_id"]
+    h.gateway.refuse_cancel = True
+    refused = await h.control.request_refund(oid, h.refund_token(oid))
+    assert refused["status"] == "refused" and h.control.mandate_view("m-001")["refunded"] == 0
+
+    h.gateway.refuse_cancel, h.gateway.cancel_times_out = False, True
+    unknown = await h.control.request_refund(oid, h.refund_token(oid))
+    assert unknown["status"] == "unknown" and h.control.mandate_view("m-001")["spent"] == 1_800  # still spent
+    with pytest.raises(ControlError):  # the unanswered refund holds the amount: no second one on top
+        await h.control.request_refund(oid, h.refund_token(oid))
+    h.gateway.cancel_times_out = False
+    h.clock.now += 10
+    await h.control.reconcile()  # the same refund again, with the same id: the bank returns it once
+    assert h.control.refund_view(unknown["refund_id"])["status"] == "refunded"
+    assert h.gateway.charges[oid]["returnedAmount"] == 18.0
+
+
+async def test_only_a_paid_payment_can_be_refunded(h):
+    h.control.set_wallet("mock", "tok_declined")
+    out = await h.buy()
+    with pytest.raises(ControlError) as err:
+        await h.control.request_refund(out["payment"]["order_id"], h.refund_token(out["payment"]["order_id"]))
+    assert err.value.code == "not_paid"
 
 
 async def test_replay_does_not_pay_twice(h):

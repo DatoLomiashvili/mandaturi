@@ -34,12 +34,24 @@ class PaymentResult:
     currency: str | None = None
 
 
+@dataclass(frozen=True)
+class RefundResult:
+    """ok=True: the bank returned the money. False: it refused. None: no answer, so nobody knows;
+    the same refund_id can be sent again safely."""
+
+    ok: bool | None
+    detail: str = ""
+    returned_total: int | None = None  # tetri returned on this payment in all, as the bank reports it
+
+
 class PaymentAdapter(Protocol):
     name: str
 
     async def charge(self, req: ChargeRequest) -> PaymentResult: ...
 
-    async def status(self, order_id: str) -> PaymentResult: ...
+    async def status(self, order_id: str, provider_ref: str | None = None) -> PaymentResult: ...
+
+    async def refund(self, order_id: str, provider_ref: str | None, amount: int, refund_id: str) -> RefundResult: ...
 
 
 def confirms(result: PaymentResult, req: ChargeRequest) -> bool:
