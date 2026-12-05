@@ -16,3 +16,5 @@ node_modules/
 # test output
 e2e/screenshots/
 e2e/*.log
+# IDE
+.idea/
