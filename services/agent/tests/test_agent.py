@@ -329,7 +329,8 @@ async def test_mcp_server_offers_the_agent_tools_and_signs_only_carts_control_re
     server = build_server({"MCP_AGENT_KEY_PATH": str(tmp_path / "k.pem")}, control=client)
     names = {t.name for t in await server.list_tools()}
     assert names == {"search_products", "lookup_product", "get_product", "request_purchase_permission", "request_open_permission",
-                     "check_permission", "create_checkout", "pay", "wait_for_payment", "post_update", "report_search"}
+                     "check_permission", "create_checkout", "pay", "wait_for_payment", "post_update", "report_search",
+                     "list_shops"}
 
     async def call(tool, **args):
         out = await server.call_tool(tool, args)

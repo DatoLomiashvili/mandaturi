@@ -17,11 +17,9 @@ class Settings:
     # the test shops: invented catalogs with hostile products, searchable when switched on
     merchants: list[str] = field(default_factory=lambda: ["tsignebi", "teqnika", "sakhli", "marketi", "sporti"])
     test_catalogs_default: bool = False  # the demo switch's position until someone flips it
-    # real Georgian shops, read-only through services/realshops (empty url: none)
+    # real shops, Georgian and international, read-only through services/realshops (empty url: none);
+    # which ones is services/realshops' own list, loaded at startup
     realshops_url: str = ""
-    real_shop_hosts: dict[str, str] = field(default_factory=lambda: {
-        "zoommer": "zoommer.ge", "alta": "alta.ge", "ee": "ee.ge", "extra": "extra.ge",
-        "mymarket": "mymarket.ge", "europroduct": "europroduct.ge"})
     shops_admin_token: str = "dev-shops-admin"
     mock_gateway_url: str = "http://payment:8002"
     mock_gateway_secret: str = "dev-mock-gateway-secret"

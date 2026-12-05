@@ -24,6 +24,7 @@ class FakeShops:
     def __init__(self) -> None:
         self.test_merchants = ["tsignebi", "teqnika"]
         self.real_merchants = ["zoommer"]  # a real shop: products come by link, never by search
+        self.real_shops = {"zoommer": {"host": "zoommer.ge", "name": "ზუმერი", "kind": "electronics", "country": "GE"}}
         self.merchants = self.test_merchants + self.real_merchants
         # what the real shop's pages say, by link (services/realshops reads these from the web)
         self.pages: dict[str, dict] = {
@@ -75,7 +76,7 @@ class FakeShops:
         page = self.pages.get(url.split("?")[0])
         if page is None:
             raise ShopError("the page has no machine-readable product data")
-        self.catalog["zoommer"][page["sku"]] = copy.deepcopy(page)
+        self.catalog.setdefault(merchant, {})[page["sku"]] = copy.deepcopy(page)
         return copy.deepcopy(page)
 
     async def search(self, merchant: str, query: str, category: str | None, limit: int) -> Any:

@@ -271,13 +271,20 @@ class Control:
         self._emit("demo", text="სატესტო კატალოგები " + ("ჩაირთო" if on else "გამოირთო"), test_catalogs=bool(on))
         return {"test_catalogs": bool(on)}
 
+    def real_shops(self) -> dict[str, dict[str, Any]]:
+        """The real shops Mandaturi can read, as services/realshops lists them."""
+        return dict(getattr(self.shops, "real_shops", {}))
+
+    def _merchant_at(self, host: str) -> str | None:
+        return next((m for m, s in self.real_shops().items() if s["host"] == host), None)
+
     def real_merchant_for(self, url: str) -> str:
         host = (urlsplit(url.strip()).hostname or "").lower().removeprefix("www.")
-        for merchant, shop_host in self.settings.real_shop_hosts.items():
-            if host == shop_host and merchant in getattr(self.shops, "real_merchants", []):
-                return merchant
-        shops = ", ".join(self.settings.real_shop_hosts.values())
-        raise ControlError(400, "shop_not_supported", f"ამ მაღაზიას მანდატური ჯერ ვერ კითხულობს. შეუძლია: {shops}.")
+        merchant = self._merchant_at(host)
+        if merchant is not None:
+            return merchant
+        raise ControlError(400, "shop_not_supported",
+                           f"{host or 'ამ მაღაზიას'} მანდატური ჯერ ვერ კითხულობს. რომელს კითხულობს, list_shops გეტყვის.")
 
     async def lookup_url(self, url: str, agent_kid: str | None = None) -> dict:
         """Read a real shop's product page, through the firewall. The assistant found the link on the
@@ -292,13 +299,13 @@ class Control:
         except ControlError as exc:
             if agent_kid is not None:
                 host = (urlsplit(url.strip()).hostname or "").lower().removeprefix("www.")
-                merchant = next((m for m, h in self.settings.real_shop_hosts.items() if h == host), None)
+                merchant = self._merchant_at(host)
                 self._record_activity(agent_kid, "lookup_failed", {
                     "merchant": merchant, "host": host[:100], "url": url[:500], "error": exc.code})
             raise
         if agent_kid is not None:
             self._record_activity(agent_kid, "lookup", {
-                k: product.get(k) for k in ("merchant", "sku", "title", "category", "unit_price", "stock", "link")})
+                k: product.get(k) for k in ("merchant", "sku", "title", "category", "unit_price", "stock", "link", "foreign")})
         return product
 
     async def _read_url(self, url: str) -> dict:
@@ -400,7 +407,8 @@ class Control:
                     raise ControlError(422, "out_of_stock", f"{product.title}: მაღაზიაში ახლა არ არის.")
                 checked.append({"merchant": product.merchant, "sku": product.sku, "title": product.title,
                                 "category": product.category, "unit_price": product.unit_price,
-                                "quantity": it.get("quantity", 1), "options": options, "link": product.link})
+                                "quantity": it.get("quantity", 1), "options": options, "link": product.link,
+                                "foreign": product.foreign.model_dump() if product.foreign else None})
             total = sum(i["unit_price"] * i["quantity"] for i in checked)
             target = body.get("wait_for_price")
             if target is not None and (len(checked) != 1 or target >= checked[0]["unit_price"]):

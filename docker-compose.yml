@@ -67,9 +67,10 @@ services:
     expose: ["8001"]
     networks: [merchant]
 
-  # Real Georgian shops, read-only: opens product pages the assistant links to (zoommer.ge, alta.ge,
-  # ee.ge, extra.ge, mymarket.ge, europroduct.ge) and reads the shop's own product data. Orders are
-  # simulated. The one merchant-side service with internet access, so it is on `internet` too.
+  # Real shops, Georgian and international, read-only: opens product pages the assistant links to (the
+  # list is SHOPS in services/realshops/app/server.py), as their robots.txt allows, and reads the
+  # shop's own product data; foreign prices become lari at the NBG rate. Orders are simulated. The one
+  # merchant-side service with internet access, so it is on `internet` too.
   realshops:
     build: ./services/realshops
     environment:

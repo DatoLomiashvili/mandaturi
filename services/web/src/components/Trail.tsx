@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChatCircleText, CheckCircle, Globe, MagnifyingGlass, ShieldCheck, WarningCircle } from "@phosphor-icons/react";
 import type { ActivityEntry } from "../lib/api";
-import { MERCHANTS, clock, gel } from "../lib/text";
+import { MERCHANTS, clock, foreignAmount, foreignRate, gel } from "../lib/text";
 import { Thumb } from "./ui";
 
 // What an assistant looked at before it asked. Two kinds of lines, kept visibly apart:
@@ -53,6 +53,7 @@ function ProductRow({ p, chosen }: { p: Lookup; chosen: boolean }) {
       </span>
       <span className="shrink-0 text-right">
         <span className={`block text-[14px] num ${inStock ? "font-bold" : "text-muted line-through decoration-1"}`}>{gel(p.unit_price)}</span>
+        {p.foreign && <span className="block text-[11px] text-muted num" title={foreignRate(p.foreign)}>{foreignAmount(p.foreign)}</span>}
         {chosen ? (
           <span className="flex items-center justify-end gap-0.5 text-[11px] font-semibold text-allow-text"><CheckCircle size={12} weight="fill" />აირჩია</span>
         ) : (
@@ -168,7 +169,10 @@ export function LiveFeed({ entries, who, limit = 6 }: { entries: ActivityEntry[]
                   <span className="block truncate">{e.title}</span>
                   <span className="block text-xs text-muted">{shopName(e.merchant)} · {e.stock > 0 ? "მარაგშია" : "მარაგში არ არის"}</span>
                 </span>
-                <span className={`shrink-0 text-[13px] num ${e.stock > 0 ? "font-bold" : "text-muted line-through"}`}>{gel(e.unit_price)}</span>
+                <span className="shrink-0 text-right">
+                  <span className={`block text-[13px] num ${e.stock > 0 ? "font-bold" : "text-muted line-through"}`}>{gel(e.unit_price)}</span>
+                  {e.foreign && <span className="block text-[11px] text-muted num" title={foreignRate(e.foreign)}>{foreignAmount(e.foreign)}</span>}
+                </span>
               </li>
             );
           }

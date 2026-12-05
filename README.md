@@ -31,9 +31,16 @@ asks your bank for a permission, which you approve on the bank side of the page.
 
 **Real shops.** Claude searches the web itself. When it wants a product, it gives Mandaturi the
 product page's link; Mandaturi opens that page and reads the shop's own product data (name, price,
-availability), and that is what you approve. Supported: zoommer.ge, alta.ge, ee.ge (electronics),
-extra.ge, mymarket.ge (marketplaces), europroduct.ge (groceries). Each one's robots rules allow
-automated access to product pages; nothing else is opened (no search pages, carts or accounts).
+availability), and that is what you approve. Supported, in Georgia: zoommer.ge, alta.ge, ee.ge,
+kontakt.ge, megatechnica.ge, pcshop.ge (electronics), extra.ge, mymarket.ge (marketplaces), gorgia.ge,
+domino.com.ge (home), biblusi.ge (books), pharmadepot.ge, gpc.ge (pharmacy), europroduct.ge (groceries);
+abroad: apple.com, ikea.com, lookfantastic.com. The list lives in
+`services/realshops/app/server.py` (`SHOPS`); control, the bank app and Claude (`list_shops`) all read
+it from there. Before opening a page, Mandaturi reads the site's robots.txt and follows it; nothing
+else is opened (no search pages, carts or accounts). A foreign price is converted to lari at the
+National Bank of Georgia's official rate of the day, and the bank app shows both. Big marketplaces
+(Amazon, eBay, AliExpress, Temu…) are not on the list: their pages carry no product data a plain
+reader can see, or they turn automated readers away (DECISIONS D53).
 **Orders are simulated:** nothing is bought at the shop, the price is read again right before paying,
 and the money goes to the test bank.
 

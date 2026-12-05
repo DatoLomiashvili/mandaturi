@@ -10,7 +10,7 @@ import { nowSeconds, randomId } from "../lib/crypto";
 import { assistantName } from "../lib/demo";
 import { optionsText } from "../lib/derive";
 import { USER_ID, go, type ControlState, type Signer } from "../lib/hooks";
-import { MERCHANTS, gel, shortDate, why } from "../lib/text";
+import { MERCHANTS, foreignAmount, foreignRate, gel, shortDate, why } from "../lib/text";
 
 /**
  * The bank's side of a purchase: the assistant asks, the buyer sees exactly what for, and
@@ -148,7 +148,10 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
                           : <> · სატესტო მაღაზია</>}
                       </span>
                     </span>
-                    <span className="shrink-0 text-[15px] font-bold num">{gel(i.unit_price)}</span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[15px] font-bold num">{gel(i.unit_price)}</span>
+                      {i.foreign && <span className="block text-[11px] text-muted num">{foreignAmount(i.foreign)}</span>}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -157,6 +160,12 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
                 <span className="text-[22px] font-bold num">{gel(r.total)}{r.watching && <span className="text-[13px] font-normal text-muted"> ან ნაკლები</span>}</span>
               </div>
             </Card>
+
+            {r.items.some((i) => i.foreign) && (
+              <p className="px-1 text-xs leading-snug text-muted">
+                უცხოური მაღაზიის ფასი ლარში ეროვნული ბანკის დღევანდელი კურსითაა ({r.items.filter((i) => i.foreign).map((i) => foreignRate(i.foreign!)).join("; ")}). შენი ბარათის ბანკმა შეიძლება საკომისიო დაამატოს.
+              </p>
+            )}
 
             {r.trail && r.trail.length > 0 && (
               <Trail entries={r.trail} who={who} open chosen={new Set(r.items.map((i) => `${i.merchant}/${i.sku}`))} />

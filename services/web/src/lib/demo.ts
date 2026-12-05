@@ -2,7 +2,7 @@
 // runs, talk through a permission request: the assistant asks, the bank shows it to the buyer,
 // the buyer signs or refuses.
 
-import type { ActivityEntry } from "./api";
+import type { ActivityEntry, ForeignPrice } from "./api";
 
 export type RequestItem = {
   merchant: string;
@@ -13,6 +13,7 @@ export type RequestItem = {
   quantity: number;
   options: Record<string, string>;
   link?: string | null; // a real shop's product page
+  foreign?: ForeignPrice | null; // a shop abroad: its own price and the official rate
 };
 
 /** An assistant's permission request, kept by control. Titles and prices were looked up by control. */

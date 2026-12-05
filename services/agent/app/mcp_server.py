@@ -25,16 +25,19 @@ from pydantic import BaseModel, Field
 from .signing import jwk_kid, load_or_create_key, public_jwk, sign_closed_mandate
 from .tools import ControlClient
 
-INSTRUCTIONS = """You are the user's shopping assistant for Georgian online shops. Mandaturi, a control
+INSTRUCTIONS = """You are the user's shopping assistant for online shops, Georgian and international. Mandaturi, a control
 layer run by the user's bank, sits between you and the money: you can look and ask; you cannot pay on
 your own, and nothing is bought for real (orders are simulated, payments go to a test bank).
 
-Real shops Mandaturi can read: zoommer.ge, alta.ge, ee.ge (electronics), extra.ge, mymarket.ge
-(marketplaces: almost anything), europroduct.ge (groceries).
+Call list_shops first: it names the real shops Mandaturi can read (host, kind, country). Only those
+work; a link to any other site is refused. Shops abroad price in their own currency: Mandaturi converts
+to lari at the National Bank of Georgia's official rate of the day and returns both ("foreign"). When
+you show a foreign product, give both prices. A shop abroad may not ship to Georgia: the user can pick
+an address abroad (their transport company's warehouse) when they approve, so mention that if it fits.
 
 The user watches your search live in their bank app, so keep it visible:
 - After each web search, call report_search with the query, the shops it covered and, in a few words,
-  what you found ("3 iPhones under 1,700 ₾", "no listings from mymarket.ge").
+  what you found ("3 iPhones under 1,700 ₾", "no listings from kontakt.ge").
 - When you rule something out or narrow the choice, say why with post_update (no mandate_id needed),
   e.g. "16e at ee.ge is out of stock; iPhone 14 is over the budget".
 These are shown as your own words; what Mandaturi read itself (lookup_product) is shown as checked.
@@ -130,10 +133,16 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
 
     @server.tool()
     async def lookup_product(url: str) -> dict[str, Any]:
-        """Mandaturi opens a real shop's product page itself (zoommer.ge, alta.ge, ee.ge, extra.ge,
-        mymarket.ge, europroduct.ge) and returns what the bank will show the user: name, price in
-        tetri, availability, and the sku to use for checkout."""
+        """Mandaturi opens a real shop's product page itself (one of list_shops) and returns what the
+        bank will show the user: name, price in tetri (lari), availability, the sku to use for checkout
+        and, for a shop abroad, its own price and the official rate ("foreign")."""
         return await call("POST", "/agent/v1/lookup", {"url": url[:500], "agent_kid": kid})
+
+    @server.tool()
+    async def list_shops() -> dict[str, Any]:
+        """The real shops Mandaturi can read, Georgian and international: merchant, host, name, kind
+        (electronics, marketplace, books, groceries...) and country. Search the web on these hosts."""
+        return await call("GET", "/agent/v1/shops")
 
     @server.tool()
     async def report_search(query: str, shops: list[str] | None = None, found: str = "") -> dict[str, Any]:

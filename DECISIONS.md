@@ -500,6 +500,27 @@ reformats it is blocked. The firewall does not scan the address (it is the user'
 compared exactly), so a courier note cannot be quarantined as an instruction. The audit log records
 that an address changed, never what it is. A cart without a delivery hashes as before.
 
+### D53. Many more shops, abroad too: one list, robots.txt read live, prices converted at the NBG rate
+**What:** `services/realshops` keeps the one list of real shops (host, name, kind, country); control
+loads it from `/shops` at startup (retrying until realshops answers), the bank app gets names from
+control's `/config`, and the assistant from a `list_shops` tool. Adding a shop is one line. Before
+opening any page, the reader fetches the site's robots.txt (cached for a day) and follows it as
+RFC 9309 says, wildcards and `$` included, which Python's `urllib.robotparser` does not do; a
+robots.txt that answers 401, 403 or 5xx, or does not answer, means nothing is read. Redirects are
+followed by hand, so every hop is checked the same way. A price in another currency becomes lari at
+the National Bank of Georgia's official rate of the day (nbg.gov.ge, cached for an hour); the shop's
+own price, the rate and its date travel with the product as `foreign`, and the bank app shows both.
+**Why:** Six Georgian shops cover too little; many buyers in Georgia shop abroad and ship through a
+transport company (D52). Checking robots.txt once by hand does not scale to many sites, and it goes
+stale. Mandates stay in lari, so the policy engine does not change.
+**Trade-off:** The lari price moves with the daily rate, so a cart re-read the next day may cost more
+and be blocked (`item_price_above`); the real charge would also carry the card bank's own FX fee,
+which the app says but cannot know. Only sites that publish schema.org Product data in the page's
+HTML can be read: big marketplaces that build pages in JavaScript or block automated readers stay
+out, and the reader does not try to get around that. Of about 45 sites checked on 2026-12-05, 12 were
+added (the rest, and why, are listed under `SHOPS`). mymarket.ge answered with a Cloudflare challenge
+that day, probably a passing rate limit; it stays on the list, and a failed read says so plainly.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

@@ -24,7 +24,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -45,6 +45,18 @@ class Variant(BaseModel):
                       Field(min_length=1, max_length=40)]
 
 
+class ForeignPrice(BaseModel):
+    """A price in another currency, and the National Bank of Georgia's rate it became lari at."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    amount: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,9}\.[0-9]{2}$")]
+    currency: CurrencyCode
+    rate: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,6}(\.[0-9]{1,10})?$")]  # lari for one unit
+    date: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    source: Literal["nbg"]
+
+
 class ShopProduct(BaseModel):
     """What a shop may send about a product. Anything else is rejected."""
 
@@ -59,7 +71,9 @@ class ShopProduct(BaseModel):
     stock: Annotated[int, Field(strict=True, ge=0, le=100_000)]
     variants: Annotated[tuple[Variant, ...], Field(max_length=5)] = ()
     # a real shop's product page (services/realshops); not scanned as text, but held to this shape
-    link: Annotated[str, StringConstraints(max_length=300, pattern=r"^https://[a-z0-9.-]+\.(ge|store)/[^\s<>\"']*$")] | None = None
+    link: Annotated[str, StringConstraints(max_length=300, pattern=r"^https://[a-z0-9.-]+\.[a-z]{2,24}/[^\s<>\"']*$")] | None = None
+    # a shop abroad: its own price, and the official rate unit_price (in lari) was converted at
+    foreign: ForeignPrice | None = None
 
 
 class AgentProduct(ShopProduct):

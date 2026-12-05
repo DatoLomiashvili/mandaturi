@@ -36,11 +36,17 @@ export const api = {
  * control read itself (checked); "web_search" and "note" are the assistant's own account (not checked).
  */
 export type ActivityEntry = { id: number; agent_kid: string; at: number } & (
-  | { kind: "lookup"; merchant: string; sku: string; title: string; category: string; unit_price: number; stock: number; link: string | null }
+  | { kind: "lookup"; merchant: string; sku: string; title: string; category: string; unit_price: number; stock: number; link: string | null; foreign?: ForeignPrice | null }
   | { kind: "lookup_failed"; merchant: string | null; host: string; url: string; error: string }
   | { kind: "web_search"; query: string; shops: string[]; note: string }
   | { kind: "note"; text: string }
 );
+
+/** A shop abroad: its own price, and the National Bank of Georgia's rate unit_price (lari) was converted at. */
+export type ForeignPrice = { amount: string; currency: string; rate: string; date: string; source: "nbg" };
+
+/** A real shop Mandaturi can read (services/realshops keeps the list). */
+export type RealShop = { host: string; name: string; kind: string; country: string };
 
 /** An assistant's open activity: what it has looked at since its last permission request. */
 export type AgentTrail = { agent_kid: string; agent_name: string | null; entries: ActivityEntry[]; updated_at: number };

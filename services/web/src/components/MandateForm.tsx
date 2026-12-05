@@ -5,7 +5,7 @@ import { api, type Address, type Agent, type MandateView, type Suggestion } from
 import { nowSeconds, randomId } from "../lib/crypto";
 import { loadLimits } from "../lib/demo";
 import { USER_ID, type Signer } from "../lib/hooks";
-import { CATEGORIES, CATEGORY_GROUPS, MERCHANTS, METHODS, amountInText, gel, toTetri } from "../lib/text";
+import { CATEGORIES, CATEGORY_GROUPS, MERCHANTS, METHODS, SHOP_COUNTRY, TEST_SHOPS, amountInText, gel, toTetri } from "../lib/text";
 
 function Chip({ on, label, onChange, quiet = false }: { on: boolean; label: string; onChange: (v: boolean) => void; quiet?: boolean }) {
   return (
@@ -292,11 +292,20 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
       </Section>
 
       <Section icon={<Storefront size={I} />} title="რომელ მაღაზიებში">
-        <div className="flex flex-wrap gap-1.5">
-          {Object.entries(MERCHANTS).map(([k, v]) => (
-            <Chip key={k} label={v} on={merchants.includes(k)} onChange={(on) => byHand(setMerchants)(toggleIn(merchants, k, on))} />
-          ))}
-        </div>
+        {([
+          ["საქართველო", Object.keys(MERCHANTS).filter((k) => SHOP_COUNTRY[k] === "GE")],
+          ["საზღვარგარეთ", Object.keys(MERCHANTS).filter((k) => SHOP_COUNTRY[k] && SHOP_COUNTRY[k] !== "GE")],
+          ["სატესტო მაღაზიები", TEST_SHOPS],
+        ] as [string, string[]][]).filter(([, ids]) => ids.length > 0).map(([group, ids]) => (
+          <div key={group} className="mb-3 last:mb-0">
+            <p className="mb-1 text-xs text-faint">{group}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {ids.map((k) => (
+                <Chip key={k} label={MERCHANTS[k] ?? k} on={merchants.includes(k)} onChange={(on) => byHand(setMerchants)(toggleIn(merchants, k, on))} />
+              ))}
+            </div>
+          </div>
+        ))}
       </Section>
 
       <Section icon={<Lock size={I} />} title="როგორ გადაიხადოს">

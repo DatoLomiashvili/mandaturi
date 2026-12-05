@@ -221,7 +221,7 @@ def build_ui_app(control: Control) -> FastAPI:
         return {"merchants": control.shops.merchants, "demo_mode": s.demo_mode,
                 "flitt_enabled": s.flitt_enabled,
                 "test_merchants": list(getattr(control.shops, "test_merchants", control.shops.merchants)),
-                "real_shops": {m: h for m, h in s.real_shop_hosts.items() if m in getattr(control.shops, "real_merchants", [])},
+                "real_shops": control.real_shops(),
                 "test_catalogs": control.test_catalogs_on()}
 
     # ---- keys and agents
@@ -442,6 +442,11 @@ def build_agent_app(control: Control) -> FastAPI:
     def mandate(mandate_id: Id) -> dict:
         view = control.mandate_view(mandate_id)
         return {k: view[k] for k in ("mandate_id", "status", "spent")} | {"claims": control.agent_claims(view["claims"])}
+
+    @app.get("/agent/v1/shops")
+    def shops() -> dict:
+        """The real shops Mandaturi can read for the assistant: host, name, kind, country."""
+        return {"shops": [{"merchant": m} | s for m, s in control.real_shops().items()]}
 
     @app.post("/agent/v1/search")
     async def search(body: SearchIn) -> dict:

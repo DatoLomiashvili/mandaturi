@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, CONTROL, type AgentTrail, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
+import { addShopNames } from "./text";
+import { api, ApiError, CONTROL, type RealShop, type AgentTrail, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
 import { forgetKey, loadOrCreateKey, publicJwk, signJws, thumbprint } from "./crypto";
 import type { PermissionRequest } from "./demo";
 
@@ -107,6 +108,14 @@ export function useControlState() {
   useEffect(() => {
     refresh().catch(() => undefined);
   }, [refresh]);
+
+  // the real shops' names (services/realshops keeps the list); a re-render once they are in
+  const [, setShopNames] = useState(0);
+  useEffect(() => {
+    api.get<{ real_shops: Record<string, RealShop> }>("/config")
+      .then((c) => { addShopNames(c.real_shops ?? {}); setShopNames((n) => n + 1); })
+      .catch(() => undefined);
+  }, []);
 
   const pending = useRef<number | null>(null);
   const connected = useEvents((e) => {

@@ -50,14 +50,25 @@ export const MERCHANTS: Record<string, string> = {
   sakhli: "სახლის მაღაზია",
   marketi: "სუპერმარკეტი",
   sporti: "სპორტის მაღაზია",
-  // real shops, read-only (services/realshops); orders are simulated
-  zoommer: "ზუმერი",
-  alta: "ალტა",
-  ee: "ელიტ ელექტრონიკსი",
-  extra: "ექსტრა",
-  mymarket: "მაიმარკეტი",
-  europroduct: "ევროპროდუქტი",
+  // the real shops' names are added from control's /config (services/realshops keeps that list)
 };
+
+/** Adds the real shops' names; called once control's /config has answered. */
+export function addShopNames(shops: Record<string, { name: string; country: string }>) {
+  for (const [m, s] of Object.entries(shops)) {
+    MERCHANTS[m] = s.name;
+    SHOP_COUNTRY[m] = s.country;
+  }
+}
+
+/** Where each real shop is (ISO code); the test shops are not in it. */
+export const SHOP_COUNTRY: Record<string, string> = {};
+
+/** A shop abroad's own price: "19.99 USD". */
+export const foreignAmount = (f: { amount: string; currency: string }) => `${f.amount} ${f.currency}`;
+/** "ეროვნული ბანკის კურსით 2.5902 (05.12)": where the lari price came from. */
+export const foreignRate = (f: { currency: string; rate: string; date: string }) =>
+  `1 ${f.currency} = ${f.rate} ₾, ეროვნული ბანკის კურსით (${f.date.slice(8, 10)}.${f.date.slice(5, 7)})`;
 
 /** The invented test shops (hostile products inside); everything else is a real shop. */
 export const TEST_SHOPS = ["tsignebi", "teqnika", "sakhli", "marketi", "sporti"];

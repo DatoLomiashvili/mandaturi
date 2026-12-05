@@ -52,14 +52,34 @@ def _unwrap(result: Any) -> Any:
 
 class McpShopGateway:
     def __init__(self, base_url: str, merchants: list[str], admin_token: str, timeout: float = 10.0,
-                 real_url: str = "", real_merchants: list[str] | None = None) -> None:
+                 real_url: str = "") -> None:
         self.base_url = base_url.rstrip("/")
         self.test_merchants = list(merchants)
-        self.real_merchants = list(real_merchants or []) if real_url else []
-        self.merchants = self.test_merchants + self.real_merchants
+        # the real shops come from services/realshops, which keeps the one list (load_real_shops)
+        self.real_shops: dict[str, dict[str, Any]] = {}
+        self.real_merchants: list[str] = []
+        self.merchants = list(self.test_merchants)
         self.real_url = real_url.rstrip("/")
         self.admin_token = admin_token
         self.timeout = timeout
+
+    async def load_real_shops(self) -> bool:
+        """Ask services/realshops for its shop list. False if it did not answer (try again later)."""
+        if not self.real_url:
+            return True
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as c:
+                r = await c.get(f"{self.real_url}/shops")
+            shops = r.json()["shops"]
+            listed = {str(s["merchant"]): {"host": str(s["host"]), "name": str(s["name"]), "kind": str(s["kind"]),
+                                           "country": str(s["country"])} for s in shops}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return False
+        listed = {m: s for m, s in listed.items() if m not in self.test_merchants}
+        self.real_shops = listed
+        self.real_merchants = list(listed)
+        self.merchants = self.test_merchants + self.real_merchants
+        return True
 
     async def _call(self, merchant: str, tool: str, args: dict[str, Any]) -> Any:
         if merchant not in self.merchants:
