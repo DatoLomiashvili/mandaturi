@@ -2,7 +2,8 @@
 
 The assistant (the user's Claude) finds products on the open web itself. When it wants one, it
 gives Mandaturi the product's link; control asks this service to open that page and read what
-the shop itself publishes for machines (schema.org Product data: name, price, availability).
+the shop itself publishes for machines (schema.org Product data: name, price, availability;
+for alta.ge also its own page state, whose JSON-LD can say InStock on a sold-out product).
 That reading, not the assistant's word, is what the buyer sees and signs.
 
 Only product pages of the shops below are opened: each one's robots rules allow automated access
@@ -156,6 +157,33 @@ def _price_tetri(value: Any) -> int | None:
     return round(lari * 100) if lari > 0 else None
 
 
+# schema.org availability values a buyer can order today; anything else (OutOfStock, SoldOut,
+# Discontinued, PreOrder, BackOrder...) is not a yes.
+_ORDERABLE = ("InStock", "InStoreOnly", "OnlineOnly", "LimitedAvailability")
+
+
+def _alta_stock(page: str) -> bool | None:
+    """alta.ge's JSON-LD says InStock even on sold-out products (seen 2026-12-05 on p44501).
+    The page's own data for the product it shows (not related products) has the real answer."""
+    m = re.search(r'"initialSharePageData":\{[^{}]*?"availability":(true|false)', page)
+    return None if m is None else m.group(1) == "true"
+
+
+# merchant -> a reading of the shop's own page state, for shops whose JSON-LD is not enough
+_SHOP_STOCK = {"alta": _alta_stock}
+
+
+def in_stock(merchant: str, page: str, offer: dict[str, Any]) -> bool:
+    """Every signal the page gives must say it can be ordered. No signal at all is not a yes."""
+    signals: list[bool] = []
+    schema = str(offer.get("availability") or "")
+    if schema:
+        signals.append(schema.rstrip("/").rsplit("/", 1)[-1] in _ORDERABLE)
+    if (reader := _SHOP_STOCK.get(merchant)) is not None and (says := reader(page)) is not None:
+        signals.append(says)
+    return bool(signals) and all(signals)
+
+
 def read_product(merchant: str, url: str, page: str) -> dict[str, Any]:
     """What the shop publishes about one product, in the test shops' product shape."""
     shop = SHOPS[merchant]
@@ -181,7 +209,6 @@ def read_product(merchant: str, url: str, page: str) -> dict[str, Any]:
     brand = p.get("brand")
     brand = brand.get("name") if isinstance(brand, dict) else brand if isinstance(brand, str) else ""
     category_text = p.get("category") if isinstance(p.get("category"), str) else ""
-    availability = str(offer.get("availability") or "InStock")
     return {
         "sku": sku_for(url),
         "title": name,
@@ -191,7 +218,7 @@ def read_product(merchant: str, url: str, page: str) -> dict[str, Any]:
                              kind=shop["kind"]),
         "unit_price": price,
         "currency": "GEL",
-        "stock": 0 if ("OutOfStock" in availability or "Discontinued" in availability) else 10,
+        "stock": 10 if in_stock(merchant, page, offer) else 0,
         "link": url,
     }
 
@@ -285,6 +312,8 @@ class Shop:
         lines = []
         for item in self.checkouts[checkout_id]:
             p = await self.product(item["sku"], max_age)
+            if p["stock"] <= 0:  # sold out since the cart was made: the bank must not pay for it
+                raise ShopPageError(f"{p['title']}: out of stock at the shop")
             lines.append({"sku": p["sku"], "title": p["title"], "category": p["category"],
                           "quantity": item["quantity"], "unit_price": p["unit_price"], "options": {}})
         return {"checkout_id": checkout_id, "merchant": self.merchant, "currency": "GEL", "lines": lines,
@@ -309,7 +338,7 @@ class Shop:
     async def get_checkout(self, checkout_id: str) -> dict[str, Any]:
         if checkout_id not in self.checkouts:
             raise ShopPageError(f"checkout {checkout_id} not found")
-        # control asks this right before paying: read the shop's price again, so a change shows
+        # control asks this right before paying: read the shop's price and stock again, so a change shows
         return await self.render(checkout_id, max_age=10.0)
 
 

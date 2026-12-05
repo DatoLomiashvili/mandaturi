@@ -37,6 +37,36 @@ def test_reads_name_price_and_stock_from_the_shops_own_product_data():
     assert agg["unit_price"] == 3_500 and agg["category"] == "tools"
 
 
+def alta_page(schema_availability: str | None, page_availability: str | None) -> str:
+    """alta.ge's shape: JSON-LD, then the page's own state for the product it shows (and related ones)."""
+    offer = {"price": 899, "priceCurrency": "GEL"} | (
+        {"availability": schema_availability} if schema_availability else {})
+    state = "" if page_availability is None else (
+        '<script id="__NEXT_DATA__">{"related":[{"availability":true}],"initialSharePageData":'
+        f'{{"categoryName":"Tablet Computer","availability":{page_availability},"price":899}}}}</script>')
+    return page({"name": "Lenovo Idea Tab pro 12.7\" 8/128GB Luna Grey", "offers": offer}).replace(
+        "</head>", state + "</head>")
+
+
+def test_sold_out_on_the_page_is_sold_out_even_if_the_json_ld_says_in_stock():
+    alta = "https://alta.ge/en/tabi/lenovo-idea-tab-pro-12-7-8-128gb-luna-grey-p44501"
+    in_ld = "http://schema.org/InStock"
+    assert read_product("alta", alta, alta_page(in_ld, "false"))["stock"] == 0  # what alta.ge served 2026-12-05
+    assert read_product("alta", alta, alta_page(in_ld, "true"))["stock"] == 10
+    assert read_product("alta", alta, alta_page(in_ld, None))["stock"] == 10  # no page state: JSON-LD alone
+    assert read_product("alta", alta, alta_page("http://schema.org/OutOfStock", "true"))["stock"] == 0
+
+
+def test_no_word_on_availability_or_not_orderable_today_is_not_in_stock():
+    for availability in (None, "https://schema.org/PreOrder", "https://schema.org/BackOrder",
+                         "https://schema.org/SoldOut", "https://schema.org/InStockButNotReally"):
+        offer = {"price": 89, "priceCurrency": "GEL"} | ({"availability": availability} if availability else {})
+        assert read_product("zoommer", URL, page({"name": "Anker USB-C Hub", "offers": offer}))["stock"] == 0
+    for availability in ("InStock", "https://schema.org/LimitedAvailability", "http://schema.org/OnlineOnly"):
+        offer = {"price": 89, "priceCurrency": "GEL", "availability": availability}
+        assert read_product("zoommer", URL, page({"name": "Anker USB-C Hub", "offers": offer}))["stock"] == 10
+
+
 def test_a_placeholder_price_a_foreign_currency_or_no_product_data_is_refused():
     with pytest.raises(ShopPageError):  # alta.ge shows 1 ₾ on a product it no longer prices
         read_product("alta", "https://alta.ge/x-p36", page({"name": "Logitech M180", "offers": {"price": 1}}))
@@ -60,13 +90,14 @@ def test_categories_come_from_the_shops_own_words():
 
 
 async def test_cart_reads_the_price_again_before_paying(tmp_path):
-    prices = {"value": 89}
+    prices = {"value": 89, "availability": "https://schema.org/InStock"}
     calls = []
 
     def shop(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
         assert request.headers["user-agent"].startswith("MandaturiDemo")
-        return httpx.Response(200, text=page({"name": "Anker USB-C Hub", "offers": {"price": prices["value"], "priceCurrency": "GEL"}}))
+        return httpx.Response(200, text=page({"name": "Anker USB-C Hub", "offers": {
+            "price": prices["value"], "priceCurrency": "GEL", "availability": prices["availability"]}}))
 
     _, shops = build_app(tmp_path, transport=httpx.MockTransport(shop))
     z = shops["zoommer"]
@@ -78,6 +109,10 @@ async def test_cart_reads_the_price_again_before_paying(tmp_path):
     z.reader.cache.clear()
     again = await z.get_checkout(co["checkout_id"])
     assert again["total"] == 19_800  # the shop's new price shows, so control sees a changed cart
+    prices["availability"] = "https://schema.org/OutOfStock"
+    z.reader.cache.clear()
+    with pytest.raises(ShopPageError, match="out of stock"):  # sold out after the cart was made: no payment
+        await z.get_checkout(co["checkout_id"])
     assert all("?" not in c for c in calls)
     assert json.loads((tmp_path / "registry.json").read_text())[p["sku"]] == URL
     with pytest.raises(ShopPageError):  # another shop's product is not this shop's

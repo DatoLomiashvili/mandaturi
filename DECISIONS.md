@@ -473,6 +473,16 @@ chosen item marked. The assistant also reports its web searches and its reasons 
 read itself; searches and reasons are the assistant's own words, which the bank cannot check. Activity
 older than three hours does not count towards a request.
 
+### D51. In stock only when every signal says so, and checked again before paying
+A sold-out tablet was approved and paid for: alta.ge's schema.org data said `InStock` while its page
+said "out of stock" (seen 2026-12-05). Reading only the JSON-LD, with a missing availability counted
+as in stock, let it through. Now a product is in stock only if every signal on its page says it can
+be ordered today: the JSON-LD value must be InStock, InStoreOnly, OnlineOnly or LimitedAvailability
+(PreOrder and BackOrder are not), and for alta.ge the page's own state for that product
+(`initialSharePageData.availability`) must agree. A page that says nothing about availability counts
+as out of stock. The cart re-read right before paying now checks stock as well as price, so an item
+that sells out after the cart was made is not paid for.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).
