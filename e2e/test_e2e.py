@@ -218,7 +218,8 @@ def test_real_agent_ask_then_user_denies(ui, user, real_agent_jwk):
     ui.post(f"/approvals/{pending['approval_id']}/resolve",
             json={"token": user.approval(pending["approval_id"], pending["cart_hash"], "deny")})
     final = wait_for(lambda: final_message(read_events(), m["mandate_id"]), 30)
-    assert "denied" in final["data"]["text"]
+    # the agent reports to the buyer in Georgian: not bought, because you did not approve
+    assert "არ ვიყიდე" in final["data"]["text"] and "არ დაადასტურე" in final["data"]["text"]
     assert ui.get(f"/mandates/{m['mandate_id']}").json()["paid"] == 0
 
 
@@ -261,10 +262,18 @@ def test_every_product_category_is_on_the_list(ui):
     from_shops = {p["category"] for f in CATALOGS.glob("*.json") for p in json.loads(f.read_text())["products"]}
     web = (CATALOGS.parents[2] / "web" / "src" / "lib" / "text.ts").read_text()
     in_web = set(re.findall(r"^  (\w+): \"", web.split("export const CATEGORIES")[1].split("};")[0], re.M))
+    import importlib
     import importlib.util
-    spec = importlib.util.spec_from_file_location("taxonomy", CATALOGS.parents[2] / "control" / "app" / "taxonomy.py")
-    tax = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tax)
+    import sys
+    # taxonomy imports its siblings relatively, so load control's app as a package of its own name
+    # (not "app": other services use that name too)
+    pkg_dir = CATALOGS.parents[2] / "control" / "app"
+    spec = importlib.util.spec_from_file_location("control_app", pkg_dir / "__init__.py",
+                                                  submodule_search_locations=[str(pkg_dir)])
+    pkg = importlib.util.module_from_spec(spec)
+    sys.modules["control_app"] = pkg
+    spec.loader.exec_module(pkg)
+    tax = importlib.import_module("control_app.taxonomy")
     assert from_shops <= set(tax.CATEGORIES) == set(tax.LABELS) == in_web
 
 

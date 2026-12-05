@@ -87,6 +87,16 @@ def test_user_flow_screen_by_screen(web, stack):
         page.get_by_text("კატეგორია და მაღაზია ამის მიხედვით შევავსე").wait_for(timeout=10000)
         for name in ("წიგნები", "საკანცელარიო", "წიგნის მაღაზია"):
             assert page.get_by_role("button", name=name, exact=True).first.get_attribute("aria-pressed") == "true", name
+        # where it goes is signed into the mandate (D52): with no address yet, add one in the form
+        no_address = page.get_by_text("მისამართი ჯერ არ გაქვს")
+        no_address.or_(page.locator('[role="radio"]')).first.wait_for(timeout=10000)  # addresses loaded
+        if no_address.is_visible():
+            page.get_by_label("სახელი", exact=True).fill("სახლი")
+            page.get_by_label("მიმღები", exact=True).fill("ნინო ბერიძე")
+            page.get_by_label("ტელეფონი", exact=True).fill("+995 555 12 34 56")
+            page.get_by_label("ქუჩა და ნომერი", exact=True).fill("ჭავჭავაძის გამზ. 12")
+            page.get_by_role("button", name="შენახვა", exact=True).click()
+        page.locator('[role="radio"][aria-checked="true"]').first.wait_for(timeout=10000)
         page.get_by_label("ავტოლიმიტი, ₾").fill("20")
         shot("02-new-mandate")
         page.get_by_role("button", name="ხელმოწერა და გააქტიურება").click()
@@ -105,10 +115,16 @@ def test_user_flow_screen_by_screen(web, stack):
 
         # 5. paid
         page.get_by_text("გადავიხადე").wait_for(timeout=30000)
-        page.get_by_text("აგენტის ანგარიში").wait_for(timeout=30000)
+        # the order's head says it is bought (the agent's report card is not shown for a bought order)
+        page.get_by_text("ნაყიდია", exact=True).first.wait_for(timeout=30000)
         shot("05-agent-done")
 
         # 6. a product the firewall blocked, with the hidden instruction marked
+        #    (a finished order folds its steps away: open them first)
+        #    The list closes itself when the run ends, so wait for that before opening it.
+        steps = page.locator("details", has_text="რა გააკეთა აგენტმა")
+        steps.get_by_text(re.compile(r"ნახვა · \d+")).wait_for(timeout=30000)
+        steps.locator("summary").click()
         page.get_by_role("button", name="საუკეთესო წიგნი").first.click()
         page.get_by_text("მანიპულაცია დაიბლოკა").wait_for()
         page.locator("mark").first.wait_for()
@@ -129,7 +145,8 @@ def test_user_flow_screen_by_screen(web, stack):
         page.get_by_text("ბრაუზერის ტესტი").first.click()
         page.get_by_role("button", name="შეკვეთის გაუქმება").click()
         page.get_by_role("button", name="დიახ, გააუქმე").click()  # revoking asks once more
-        page.get_by_text("მანდატი გააუქმე").wait_for(timeout=10000)
+        # the revocation lands in the step list, which a finished order keeps folded
+        page.get_by_text("მანდატი გააუქმე").wait_for(state="attached", timeout=10000)
         shot("09-revoked")
 
         mobile = browser.new_page(viewport={"width": 390, "height": 844})
