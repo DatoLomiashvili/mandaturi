@@ -20,11 +20,11 @@ function AssistantLimits() {
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink-tint text-ink" aria-hidden><Sparkle size={20} weight="fill" /></span>
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-semibold">AI ასისტენტი · დაკავშირებულია</p>
-          <p className="text-xs text-muted">სიმულაცია. ფულს მხოლოდ შენი ნებართვით ეხება.</p>
+          <p className="text-[15px] font-semibold">შენი Claude · MCP</p>
+          <p className="text-xs text-muted">ეძებს და ყიდულობს. ფულს მხოლოდ შენი ნებართვით ეხება.</p>
         </div>
       </div>
-      <p className="mt-3 text-xs font-semibold text-muted">ლიმიტები, როცა არჩევანს ასისტენტს ანდობ</p>
+      <p className="mt-3 text-xs font-semibold text-muted">ლიმიტები, როცა არჩევანს ხელით ანდობ</p>
       <div className="mt-2 space-y-3">
         <label className="flex items-center justify-between gap-3 text-[14px]">
           ერთ შესყიდვაზე, უკითხავად

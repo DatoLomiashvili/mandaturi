@@ -61,7 +61,7 @@ class Harness:
 
     async def setup(self, **mandate_overrides: Any) -> OpenMandate:
         await self.control.register_user_key("demo-user", public_jwk(self.user_key).model_dump(), None)
-        await self.control.register_agent("agent-1", public_jwk(self.agent_key).model_dump())
+        await self.control.register_agent("mandaturi-agent", public_jwk(self.agent_key).model_dump())
         return await self.new_mandate(**mandate_overrides)
 
     def open_mandate(self, **overrides: Any) -> OpenMandate:

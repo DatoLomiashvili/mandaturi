@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, CONTROL, type Approval, type AuditCheck, type ControlEvent, type MandateView, type Payment, type QuarantineItem, type Wallet } from "./api";
 import { forgetKey, loadOrCreateKey, publicJwk, signJws, thumbprint } from "./crypto";
+import type { PermissionRequest } from "./demo";
 
 export const USER_ID = "demo-user";
 
@@ -79,15 +80,17 @@ export function useControlState() {
   const [audit, setAudit] = useState<AuditCheck | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [requests, setRequests] = useState<PermissionRequest[]>([]);
 
   const refresh = useCallback(async () => {
-    const [m, a, q, v, w, p] = await Promise.all([
+    const [m, a, q, v, w, p, r] = await Promise.all([
       api.get<MandateView[]>("/mandates"),
       api.get<Approval[]>("/approvals"),
       api.get<QuarantineItem[]>("/quarantine"),
       api.get<AuditCheck>("/audit/verify"),
       api.get<Wallet>("/wallet"),
       api.get<Payment[]>("/payments"),
+      api.get<PermissionRequest[]>("/permission-requests"),
     ]);
     setMandates(m);
     setApprovals(a);
@@ -95,6 +98,7 @@ export function useControlState() {
     setAudit(v);
     setWallet(w);
     setPayments(p);
+    setRequests(r);
   }, []);
 
   useEffect(() => {
@@ -116,7 +120,7 @@ export function useControlState() {
     }
   });
 
-  return { events, mandates, approvals, quarantine, audit, wallet, payments, refresh, connected, setAudit };
+  return { events, mandates, approvals, quarantine, audit, wallet, payments, requests, refresh, connected, setAudit };
 }
 
 export function useNow(intervalMs = 1000) {

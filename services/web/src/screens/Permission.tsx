@@ -4,29 +4,33 @@ import { MandateForm } from "../components/MandateForm";
 import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
 import { api, ApiError, type Agent, type MandateView } from "../lib/api";
 import { nowSeconds, randomId } from "../lib/crypto";
-import type { PermissionRequest } from "../lib/demo";
+import { assistantName } from "../lib/demo";
 import { optionsText } from "../lib/derive";
-import { USER_ID, go, type Signer } from "../lib/hooks";
+import { USER_ID, go, type ControlState, type Signer } from "../lib/hooks";
 import { MERCHANTS, gel, shortDate, why } from "../lib/text";
 
 /**
  * The bank's side of a purchase: the assistant asks, the buyer sees exactly what for, and
  * signs the permission with their own key, or refuses. This is the mandate.
  */
-export function Permission({ request, signer, onApproved, onDenied }: {
-  request: PermissionRequest | null;
+export function Permission({ s, id, signer, onApproved, onDenied }: {
+  s: ControlState;
+  id?: string;
   signer: Signer | null;
   onApproved: (m: MandateView) => void;
   onDenied: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const request = id ? s.requests.find((x) => x.request_id === id) : s.requests.find((x) => x.status === "pending");
 
   if (!request || request.status !== "pending") {
     return (
       <Screen>
         <TopBar title="ნებართვის მოთხოვნა" back={() => go("home")} />
-        <Card className="text-[13px] text-muted">ასისტენტს ახლა არაფერი უთხოვია.</Card>
+        <Card className="text-[13px] text-muted">
+          {request?.status === "approved" ? "ამ მოთხოვნას უკვე დაეთანხმე." : request?.status === "denied" ? "ამ მოთხოვნაზე უარი თქვი." : "ასისტენტს ახლა არაფერი უთხოვია."}
+        </Card>
       </Screen>
     );
   }
@@ -40,13 +44,13 @@ export function Permission({ request, signer, onApproved, onDenied }: {
     setError(null);
     try {
       const agents = await api.get<Agent[]>("/agents");
-      const agent = agents.find((a) => a.name === "mandaturi-agent") ?? agents[0];
-      if (!agent) throw new Error("ასისტენტი ჯერ არ არის დაკავშირებული. სცადე რამდენიმე წამში.");
+      const agent = agents.find((a) => a.kid === r.agent_kid);
+      if (!agent) throw new Error("ეს ასისტენტი ბანკთან აღარ არის დაკავშირებული.");
       const items = r.items.map((i) => ({
-        merchant: i.merchant, sku: i.sku, title: i.title, options: i.options, quantity: 1,
+        merchant: i.merchant, sku: i.sku, title: i.title, options: i.options, quantity: i.quantity,
         max_unit_price: r.watching ? r.target : i.unit_price,
       }));
-      const budget = items.reduce((n, i) => n + i.max_unit_price, 0);
+      const budget = items.reduce((n, i) => n + i.max_unit_price * i.quantity, 0);
       const now = nowSeconds();
       const claims = {
         mandate_id: randomId("m-"),
@@ -67,13 +71,27 @@ export function Permission({ request, signer, onApproved, onDenied }: {
         exp: now + (r.watching ? r.days * 86400 : 3600),
       };
       const token = await signer.sign(claims, "mandaturi-open+jwt");
-      onApproved(await api.post<MandateView>("/mandates", { token }));
+      onApproved(await api.post<MandateView>("/mandates", { token, request_id: r.request_id }));
     } catch (e) {
       setError(e instanceof ApiError ? why(e.code, e.message) : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }
+
+  async function deny() {
+    setBusy(true);
+    try {
+      await api.post(`/permission-requests/${r.request_id}/deny`);
+      await s.refresh();
+      onDenied();
+    } catch (e) {
+      setError(e instanceof ApiError ? why(e.code, e.message) : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const who = assistantName(r);
 
   return (
     <Screen>
@@ -84,7 +102,7 @@ export function Permission({ request, signer, onApproved, onDenied }: {
             <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-ink-2" aria-hidden><Sparkle size={26} weight="fill" /></span>
             <div className="min-w-0">
               <p className="text-[18px] leading-tight font-bold">
-                {r.kind === "exact" ? (r.watching ? "ასისტენტს უნდა, იყიდოს, როცა გაიაფდება" : "ასისტენტს უნდა, იყიდოს") : "ასისტენტს უნდა, თავად აირჩიოს"}
+                {r.kind === "exact" ? (r.watching ? `${who}: იყიდოს, როცა გაიაფდება` : `${who} ითხოვს ყიდვის ნებართვას`) : `${who} ითხოვს, თავად აირჩიოს`}
               </p>
               <p className="mt-0.5 text-[13px] text-ink-on">შენ დაწერე: „{r.task}“</p>
             </div>
@@ -96,9 +114,12 @@ export function Permission({ request, signer, onApproved, onDenied }: {
             <p className="px-1 text-[13px] leading-relaxed text-muted">
               ასისტენტი თავად აირჩევს, რა იყიდოს. ზღვრები შენი ლიმიტებიდან შევავსე: შეამოწმე და დაადასტურე. ამ ზღვრებს გარეთ მანდატური ვერაფერს გაატარებს.
             </p>
-            {signer ? <MandateForm signer={signer} initialTask={r.task} onCreated={onApproved} />
-              : <Card className="text-[13px] text-muted">გასაღები მზადდება…</Card>}
-            <button onClick={onDenied} className={btn.secondary}>უარი</button>
+            {signer ? (
+              <MandateForm signer={signer} initialTask={r.task} agentKid={r.agent_kid} requestId={r.request_id}
+                           preset={r.budget || r.categories?.length ? { budget: r.budget, auto_limit: r.auto_limit, categories: r.categories, merchants: r.merchants, days: r.days } : undefined}
+                           onCreated={onApproved} />
+            ) : <Card className="text-[13px] text-muted">გასაღები მზადდება…</Card>}
+            <button onClick={deny} disabled={busy} className={btn.secondary}>უარი</button>
           </>
         ) : (
           <>
@@ -109,7 +130,7 @@ export function Permission({ request, signer, onApproved, onDenied }: {
                   <li key={`${i.merchant}/${i.sku}`} className="flex items-center gap-3">
                     <Thumb category={i.category} size={44} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[15px] font-semibold">{i.title}{optionsText(i.options)}</span>
+                      <span className="block text-[15px] font-semibold">{i.title}{optionsText(i.options)}{i.quantity > 1 ? ` × ${i.quantity}` : ""}</span>
                       <span className="block text-xs text-muted">{MERCHANTS[i.merchant] ?? i.merchant}</span>
                     </span>
                     <span className="shrink-0 text-[15px] font-bold num">{gel(i.unit_price)}</span>
@@ -137,10 +158,10 @@ export function Permission({ request, signer, onApproved, onDenied }: {
               </p>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <button onClick={onDenied} disabled={busy} className={btn.secondary}>უარი</button>
+              <button onClick={deny} disabled={busy} className={btn.secondary}>უარი</button>
               <button onClick={approve} disabled={busy || !signer} className={btn.primary}>{busy ? "ხელს ვაწერ…" : "ნებართვა"}</button>
             </div>
-            <p className="text-center text-xs text-faint">ნებართვას შენი გასაღებით აწერ ხელს. ასისტენტი მას ვერ შეცვლის.</p>
+            <p className="text-center text-xs text-faint">ნებართვას შენი გასაღებით აწერ ხელს. {who} მას ვერ შეცვლის.</p>
           </>
         )}
       </div>

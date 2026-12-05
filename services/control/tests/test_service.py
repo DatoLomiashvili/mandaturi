@@ -573,7 +573,7 @@ async def test_the_same_key_and_the_same_hostile_item_are_recorded_once(h):
     before = audit_actions(h)
     for _ in range(3):
         await h.control.register_user_key("demo-user", public_jwk(h.user_key).model_dump(), None)
-        await h.control.register_agent("agent-1", public_jwk(h.agent_key).model_dump())
+        await h.control.register_agent("mandaturi-agent", public_jwk(h.agent_key).model_dump())
         await h.control.search("m-001", "", None, "teqnika")
     after = audit_actions(h)
     assert after.count("firewall_quarantine") - before.count("firewall_quarantine") == 1
@@ -594,7 +594,7 @@ async def test_run_state_follows_the_agent(h):
         await h.control.run_again("m-001")
     assert err.value.code == "agent_running"
     # the agent restarts: its run is gone, and the mandate says so
-    await h.control.register_agent("agent-1", public_jwk(h.agent_key).model_dump())
+    await h.control.register_agent("mandaturi-agent", public_jwk(h.agent_key).model_dump())
     assert h.control.mandate_view("m-001")["run"]["status"] == "interrupted"
 
 
@@ -725,3 +725,67 @@ def test_an_item_must_be_at_an_allowed_shop_and_waiting_needs_items():
                        items=[{"merchant": "teqnika", "sku": "el-1", "title": "x", "max_unit_price": 100}])
     with pytest.raises(ValueError):
         h.open_mandate(wait_for_price=True)
+
+
+# ---------------------------------------------------------------- permission requests (a user's own Claude over MCP)
+
+
+async def claude(h):
+    """A second assistant, not the built-in one: like a user's Claude connected over MCP."""
+    key = generate_private_key()
+    out = await h.control.register_agent("claude-mcp", public_jwk(key).model_dump())
+    return key, out["kid"]
+
+
+async def test_an_outside_assistant_asks_and_the_price_comes_from_the_shop(h):
+    _, kid = await claude(h)
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "ვეფხისტყაოსანი", "items": [{"merchant": "tsignebi", "sku": "bk-101"}]},
+        builtin=False)
+    assert req["status"] == "pending" and req["agent_name"] == "claude-mcp" and not req["builtin"]
+    assert req["items"][0]["title"] == "ვეფხისტყაოსანი" and req["total"] == 1_800  # looked up, not told
+    with pytest.raises(ControlError) as err:  # a hostile product cannot even be asked for
+        await h.control.create_permission_request(
+            {"agent_kid": kid, "kind": "exact", "task": "x", "items": [{"merchant": "teqnika", "sku": "el-bad"}]}, builtin=False)
+    assert err.value.code == "product_quarantined"
+    with pytest.raises(ControlError) as err:
+        await h.control.create_permission_request(
+            {"agent_kid": "A" * 43, "kind": "broad", "task": "x"}, builtin=False)
+    assert err.value.code == "unknown_agent_key"
+
+
+async def test_approving_binds_the_mandate_to_the_asking_assistant_and_does_not_start_the_builtin_one(h):
+    key, kid = await claude(h)
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "წიგნი", "items": [{"merchant": "tsignebi", "sku": "bk-101"}]}, builtin=False)
+    dispatched_before = len(h.dispatched)
+    wrong = h.open_mandate(mandate_id="m-wrong")  # cnf: the built-in agent, not the one that asked
+    with pytest.raises(ControlError) as err:
+        await h.control.register_mandate(sign_open_mandate(wrong, h.user_key), req["request_id"])
+    assert err.value.code == "wrong_agent"
+    from app.models import Cnf
+
+    m = h.open_mandate(mandate_id="m-claude", cnf=Cnf(jwk=public_jwk(key)).model_dump())
+    view = await h.control.register_mandate(sign_open_mandate(m, h.user_key), req["request_id"])
+    await asyncio.sleep(0)
+    assert view["run"]["status"] == "external" and len(h.dispatched) == dispatched_before
+    assert h.control.permission_request_view(req["request_id"])["mandate_id"] == "m-claude"
+    with pytest.raises(ControlError):  # answered once
+        h.control.deny_permission_request(req["request_id"])
+    with pytest.raises(ControlError) as err:
+        await h.control.run_again("m-claude")
+    assert err.value.code == "external_agent"
+    # it pays with its own key, and the policy treats it like any other agent
+    co = await h.checkout(mandate_id="m-claude")
+    out = await h.control.pay(h.closed(co, mandate_id="m-claude", key=key))
+    assert out["decision"] == "allow" and out["payment"]["status"] == "approved"
+
+
+async def test_the_buyer_can_refuse_and_the_assistant_can_look_before_any_permission(h):
+    _, kid = await claude(h)
+    req = await h.control.create_permission_request({"agent_kid": kid, "kind": "broad", "task": "რაღაც",
+                                                     "budget": 5_000, "categories": ["books"], "merchants": ["tsignebi"]},
+                                                    builtin=False)
+    assert h.control.deny_permission_request(req["request_id"])["status"] == "denied"
+    assert [p["sku"] for p in await h.control.search(None, "რვეული", None, None)] == ["st-7"]
+    assert (await h.control.get_product(None, "tsignebi", "bk-101"))["title"] == "ვეფხისტყაოსანი"

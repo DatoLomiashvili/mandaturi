@@ -101,6 +101,17 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS permission_requests (
+    request_id  TEXT PRIMARY KEY,
+    agent_kid   TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('exact', 'broad')),
+    task        TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied')),
+    mandate_id  TEXT,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -446,6 +457,37 @@ class Store:
         rows = self.conn.execute("SELECT * FROM quarantine ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) | {"rules": json.loads(r["rules"]), "evidence": json.loads(r["evidence"] or "[]")}
                 for r in rows]
+
+    # ---------------- permission requests (an assistant asks, the buyer signs or refuses) ----------------
+
+    def insert_permission_request(self, request_id: str, agent_kid: str, kind: str, task: str,
+                                  body: dict[str, Any], now: int) -> None:
+        self.conn.execute(
+            "INSERT INTO permission_requests (request_id, agent_kid, kind, task, body, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+            (request_id, agent_kid, kind, task, json.dumps(body, ensure_ascii=False), now, now))
+
+    def permission_request(self, request_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM permission_requests WHERE request_id = ?", (request_id,)).fetchone()
+        return None if row is None else dict(row) | {"body": json.loads(row["body"])}
+
+    def permission_requests(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT request_id FROM permission_requests ORDER BY created_at DESC LIMIT ?", (limit,))
+        return [r for x in rows.fetchall() if (r := self.permission_request(x[0])) is not None]
+
+    def resolve_permission_request(self, request_id: str, status: str, now: int, mandate_id: str | None = None) -> bool:
+        cur = self.conn.execute(
+            "UPDATE permission_requests SET status = ?, mandate_id = ?, updated_at = ? "
+            "WHERE request_id = ? AND status = 'pending'", (status, mandate_id, now, request_id))
+        return cur.rowcount == 1
+
+    def agent_name(self, kid: str) -> str | None:
+        row = self.conn.execute("SELECT name FROM agents WHERE kid = ?", (kid,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def agent_kid_by_name(self, name: str) -> str | None:
+        row = self.conn.execute("SELECT kid FROM agents WHERE name = ? ORDER BY created_at DESC LIMIT 1", (name,)).fetchone()
+        return None if row is None else str(row[0])
 
     # ---------------- events (what the UI's timeline is built from) ----------------
 

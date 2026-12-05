@@ -8,6 +8,8 @@ documented canonicalisation as control (sorted keys, compact, UTF-8, ints only).
 
 from __future__ import annotations
 
+import base64
+
 import hashlib
 import json
 import os
@@ -50,6 +52,13 @@ def load_or_create_key(path: str | None) -> ec.EllipticCurvePrivateKey:
 def public_jwk(key: ec.EllipticCurvePrivateKey) -> dict[str, str]:
     d = ECAlgorithm.to_jwk(key.public_key(), as_dict=True)
     return {"kty": d["kty"], "crv": d["crv"], "x": d["x"], "y": d["y"]}
+
+
+def jwk_kid(jwk: dict[str, str]) -> str:
+    """RFC 7638 thumbprint of a P-256 public key: the id control knows the key by."""
+    canonical = json.dumps({"crv": jwk["crv"], "kty": jwk["kty"], "x": jwk["x"], "y": jwk["y"]},
+                           separators=(",", ":"), sort_keys=True)
+    return base64.urlsafe_b64encode(hashlib.sha256(canonical.encode()).digest()).rstrip(b"=").decode()
 
 
 def sign_closed_mandate(key: ec.EllipticCurvePrivateKey, mandate_id: str, checkout: dict[str, Any],

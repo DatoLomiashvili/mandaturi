@@ -55,7 +55,7 @@ export function orderState(m: MandateView, approvals: Approval[], payments: Paym
   const run = m.run?.status ?? "finished";
   if (run === "interrupted") return { group: "waiting", label: "შეწყდა", tone: "ask", detail: "აგენტი გაითიშა · გაუშვი თავიდან ან გააუქმე" };
   if (run === "unreachable") return { group: "active", label: "აგენტი არ პასუხობს", tone: "ask", detail: "თავად ვცდი ხელახლა" };
-  if (run === "running" || run === "pending") {
+  if (run === "running" || run === "pending" || run === "external") {
     if (m.claims.wait_for_price) {
       const target = m.claims.items?.[0]?.max_unit_price;
       return { group: "active", label: "ელოდება ფასს", tone: "plain", detail: target ? `იყიდის ${gel(target)}-ზე ან იაფად · ${shortDate(m.claims.exp)}-მდე` : "" };

@@ -29,8 +29,15 @@ class Settings:
     web_origins: list[str] = field(default_factory=lambda: ["http://localhost:47801", "http://127.0.0.1:47801"])
     agent_url: str = "http://agent:8003"
     agent_link_token: str = "dev-agent-link-token"
-    agent_ip: str = ""  # if set: the UI API refuses this address, the agent API accepts only it
+    # if set: the UI API refuses these addresses, the agent API accepts only them (comma-separated:
+    # the built-in agent, and the MCP server through which a user's own Claude shops)
+    agent_ip: str = ""
+    builtin_agent_name: str = "mandaturi-agent"  # mandates bound to its key are handed to the agent service
     demo_mode: bool = True
+
+    @property
+    def agent_ips(self) -> set[str]:
+        return {x.strip() for x in self.agent_ip.split(",") if x.strip()}
 
     @property
     def flitt_enabled(self) -> bool:

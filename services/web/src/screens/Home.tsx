@@ -1,17 +1,17 @@
 import { CaretRight, ShieldCheck, Sparkle, WifiSlash } from "@phosphor-icons/react";
 import { Logo } from "../components/Logo";
 import { Screen } from "../components/ui";
-import type { PermissionRequest } from "../lib/demo";
+import { assistantName } from "../lib/demo";
 import { optionsText } from "../lib/derive";
 import { go, type ControlState } from "../lib/hooks";
 import { gel } from "../lib/text";
 import { OrderRow, groupOrders } from "./Mandates";
 
 /** The bank app's home: what the assistant asks for, what needs you, what is under way. */
-export function Home({ s, request }: { s: ControlState; request: PermissionRequest | null }) {
+export function Home({ s }: { s: ControlState }) {
   const { waiting, active, done } = groupOrders(s);
-  const asking = request?.status === "pending" ? request : null;
-  const nothing = !asking && waiting.length === 0 && active.length === 0 && done.length === 0;
+  const asking = s.requests.filter((r) => r.status === "pending");
+  const nothing = asking.length === 0 && waiting.length === 0 && active.length === 0 && done.length === 0;
 
   const Section = ({ title, rows }: { title: string; rows: typeof waiting }) =>
     rows.length === 0 ? null : (
@@ -40,26 +40,32 @@ export function Home({ s, request }: { s: ControlState; request: PermissionReque
         <div className="flex gap-3 rounded-2xl bg-ink p-4 text-white">
           <ShieldCheck size={26} weight="fill" className="mt-0.5 shrink-0 text-allow-tint" aria-hidden />
           <p className="text-[13px] leading-relaxed text-ink-on">
-            <span className="block text-[15px] font-semibold text-white">შენი AI ასისტენტი ყიდულობს, ბანკი აკონტროლებს.</span>
-            აქ ჩანს, რის ნებართვას ითხოვს ასისტენტი, რას უშვებს მანდატური და რა დაბლოკა. ასისტენტი ფულს შენი ნებართვის გარეშე ვერ ეხება.
+            <span className="block text-[15px] font-semibold text-white">შენი Claude ყიდულობს, ბანკი აკონტროლებს.</span>
+            აქ ჩანს, რის ნებართვას ითხოვს Claude, რას უშვებს მანდატური და რა დაბლოკა. ფულს შენი ნებართვის გარეშე ვერ ეხება.
           </p>
         </div>
 
-        {asking && (
+        {asking.length > 0 && (
           <section>
-            <h2 className="mb-2 px-1 text-[13px] font-semibold text-muted">ნებართვას ითხოვს</h2>
-            <button onClick={() => go("request")} className="flex w-full items-center gap-3 rounded-2xl bg-ask-tint p-3 text-left ring-1 ring-ask/20">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-paper text-ink" aria-hidden><Sparkle size={22} weight="fill" /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] font-semibold text-ask-text">
-                  {asking.kind === "exact" ? asking.items.map((i) => `${i.title}${optionsText(i.options)}`).join(", ") : "თავად აირჩიოს"}
-                </span>
-                <span className="block truncate text-xs text-ask-text">
-                  {asking.kind === "exact" ? `${asking.watching ? `${gel(asking.target)}-ად ან იაფად` : gel(asking.total)} · ` : ""}„{asking.task}“
-                </span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1 rounded-xl bg-ink px-3.5 py-2 text-[13px] font-semibold text-white">ნახვა <CaretRight size={14} /></span>
-            </button>
+            <h2 className="mb-2 px-1 text-[13px] font-semibold text-muted">ნებართვას ითხოვს · {asking.length}</h2>
+            <ul className="space-y-2">
+              {asking.map((r) => (
+                <li key={r.request_id}>
+                  <button onClick={() => go("request", r.request_id)} className="flex w-full items-center gap-3 rounded-2xl bg-ask-tint p-3 text-left ring-1 ring-ask/20">
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-paper text-ink" aria-hidden><Sparkle size={22} weight="fill" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-semibold text-ask-text">
+                        {r.kind === "exact" ? r.items.map((i) => `${i.title}${optionsText(i.options)}`).join(", ") : "თავად აირჩიოს"}
+                      </span>
+                      <span className="block truncate text-xs text-ask-text">
+                        {assistantName(r)} · {r.kind === "exact" ? `${r.watching ? `${gel(r.target)}-ად ან იაფად` : gel(r.total)} · ` : ""}„{r.task}“
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 rounded-xl bg-ink px-3.5 py-2 text-[13px] font-semibold text-white">ნახვა <CaretRight size={14} /></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 
@@ -69,7 +75,14 @@ export function Home({ s, request }: { s: ControlState; request: PermissionReque
         {done.length > 4 && (
           <button onClick={() => go("mandates")} className="mx-auto block text-[13px] font-semibold text-ink hover:underline">ყველა შეკვეთა</button>
         )}
-        {nothing && <p className="px-1 text-[13px] text-muted">ჯერ არაფერია. ასისტენტს უთხარი, რა გინდა.</p>}
+        {nothing && (
+          <div className="rounded-2xl bg-paper p-4 text-[13px] leading-relaxed text-muted">
+            <p className="font-semibold text-ink">ჯერ არაფერია. სთხოვე შენს Claude-ს, რამე იყიდოს.</p>
+            <p className="mt-1">Claude Code-ში ერთხელ დააკავშირე:</p>
+            <code className="mt-1.5 block overflow-x-auto rounded-lg bg-stone px-2.5 py-2 text-[12px] text-ink">claude mcp add --transport http mandaturi http://localhost:47802/mcp</code>
+            <p className="mt-1.5">მერე ახალ სესიაში დაწერე, მაგალითად: „მიყიდე კედები, 42 ზომა, 150 ლარამდე“.</p>
+          </div>
+        )}
       </div>
     </Screen>
   );

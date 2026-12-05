@@ -197,7 +197,7 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
   // control tracks the run; older servers did not, so fall back to "is there a final message"
   const run = m.run?.status ?? (finalEvent ? "finished" : "running");
   const stuck = run === "unreachable" || run === "interrupted";
-  const working = active && (run === "running" || run === "pending");
+  const working = active && (run === "running" || run === "pending" || run === "external");
   const payments = s.payments.filter((p) => p.mandate_id === m.mandate_id);
   // Starting again makes sense when the agent stopped or never started, or finished without buying.
   const canRunAgain = active && !waiting && (stuck || (run === "finished" && m.spent === 0 && !(m.refunded ?? 0)));

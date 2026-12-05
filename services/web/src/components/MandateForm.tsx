@@ -81,15 +81,21 @@ const DURATIONS: [number, string][] = [[24, "1 დღე"], [72, "3 დღე"],
 const MAX_HOURS = 720; // control refuses mandates longer than 30 days
 const amount = "w-full min-w-0 bg-transparent text-[22px] font-bold num outline-none";
 
-export function MandateForm({ signer, onCreated, initialTask }: { signer: Signer; onCreated: (m: MandateView) => void; initialTask?: string }) {
+export type FormPreset = { budget?: number | null; auto_limit?: number | null; categories?: string[]; merchants?: string[]; days?: number };
+
+export function MandateForm({ signer, onCreated, initialTask, agentKid, requestId, preset }: {
+  signer: Signer; onCreated: (m: MandateView) => void; initialTask?: string;
+  agentKid?: string; requestId?: string; preset?: FormPreset; // when answering an assistant's request
+}) {
   const [task, setTask] = useState(initialTask ?? "მე-8 კლასისთვის ქართული ენის გრამატიკა და რვეულები");
-  const [budget, setBudget] = useState("200");
   const limits = loadLimits(); // the buyer's standing limits for the assistant, set in the bank app
-  const [limit, setLimit] = useState(String(limits.autoLimit));
-  const [hours, setHours] = useState(String(limits.days * 24));
-  const [categories, setCategories] = useState<string[]>([]);
+  const lari = (t: number | null | undefined, fallback: string) => (t != null ? String(t / 100) : fallback);
+  const [budget, setBudget] = useState(lari(preset?.budget, "200"));
+  const [limit, setLimit] = useState(lari(preset?.auto_limit, String(limits.autoLimit)));
+  const [hours, setHours] = useState(String((preset?.days ?? limits.days) * 24));
+  const [categories, setCategories] = useState<string[]>(preset?.categories ?? []);
   const [anyCategory, setAnyCategory] = useState(false);
-  const [merchants, setMerchants] = useState<string[]>([]);
+  const [merchants, setMerchants] = useState<string[]>(preset?.merchants ?? []);
   const [methods, setMethods] = useState(["card", "credit"]);
   const [creditHuman, setCreditHuman] = useState(limits.creditHuman);
   const [busy, setBusy] = useState(false);
@@ -98,7 +104,8 @@ export function MandateForm({ signer, onCreated, initialTask }: { signer: Signer
   // the proposal from control, and whether the user has taken the fields over by hand
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [suggesting, setSuggesting] = useState(false);
-  const touched = useRef({ scope: false, budget: false });
+  // what the assistant proposed counts as filled in: the request's words do not override it
+  const touched = useRef({ scope: !!preset?.categories?.length || !!preset?.merchants?.length, budget: preset?.budget != null });
   const latest = useRef(0);
 
   // Fill in categories, shops and budget from the request, until the user changes them by hand.
@@ -166,7 +173,7 @@ export function MandateForm({ signer, onCreated, initialTask }: { signer: Signer
     setBusy(true);
     try {
       const agents = await api.get<Agent[]>("/agents");
-      const agent = agents.find((a) => a.name === "mandaturi-agent") ?? agents[0];
+      const agent = agentKid ? agents.find((a) => a.kid === agentKid) : agents.find((a) => a.name === "mandaturi-agent") ?? agents[0];
       if (!agent) throw new Error("აგენტი ჯერ არ ჩართულა. სცადე რამდენიმე წამში.");
       const now = nowSeconds();
       const claims = {
@@ -187,7 +194,7 @@ export function MandateForm({ signer, onCreated, initialTask }: { signer: Signer
         exp: now + Math.round(hoursN * 3600),
       };
       const token = await signer.sign(claims, "mandaturi-open+jwt");
-      onCreated(await api.post<MandateView>("/mandates", { token }));
+      onCreated(await api.post<MandateView>("/mandates", requestId ? { token, request_id: requestId } : { token }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

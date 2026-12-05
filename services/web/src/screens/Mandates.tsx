@@ -1,5 +1,5 @@
-import { CaretRight, Plus } from "@phosphor-icons/react";
-import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
+import { CaretRight } from "@phosphor-icons/react";
+import { Card, Screen, Thumb, TopBar } from "../components/ui";
 import type { MandateView } from "../lib/api";
 import { orderState, orderTitle, type OrderState } from "../lib/derive";
 import { go, type ControlState } from "../lib/hooks";
@@ -50,7 +50,7 @@ export function groupOrders(s: ControlState) {
 }
 
 /** Everything the buyer asked for: what needs them first, then what is under way, then the rest. */
-export function Mandates({ s, onNew }: { s: ControlState; onNew: () => void }) {
+export function Mandates({ s }: { s: ControlState }) {
   const { waiting, active, done } = groupOrders(s);
   const Section = ({ title, rows }: { title: string; rows: typeof waiting }) =>
     rows.length === 0 ? null : (
@@ -63,13 +63,10 @@ export function Mandates({ s, onNew }: { s: ControlState; onNew: () => void }) {
     <Screen>
       <TopBar title="შეკვეთები" />
       <div className="space-y-5">
-        <button onClick={onNew} className={`${btn.primary} flex items-center justify-center gap-2 lg:hidden`}>
-          <Plus size={18} weight="bold" /> ახალი შეკვეთა ასისტენტთან
-        </button>
         <Section title="გელოდება" rows={waiting} />
         <Section title="მიმდინარე" rows={active} />
         <Section title="დასრულებული" rows={done} />
-        {s.mandates.length === 0 && <Card className="text-[13px] text-muted">ჯერ არაფერი შეგიკვეთავს. ასისტენტს უთხარი, რა გინდა.</Card>}
+        {s.mandates.length === 0 && <Card className="text-[13px] text-muted">ჯერ არაფერი შეგიკვეთავს. შენს Claude-ს სთხოვე, რამე იყიდოს.</Card>}
       </div>
     </Screen>
   );

@@ -61,7 +61,7 @@ export type MandateView = {
   created_at: number;
   revoked_at: number | null;
   /** The agent's work on this mandate, as control tracks it. */
-  run?: { status: "pending" | "running" | "finished" | "unreachable" | "interrupted"; summary: string | null; updated_at: number | null };
+  run?: { status: "pending" | "running" | "finished" | "unreachable" | "interrupted" | "external"; summary: string | null; updated_at: number | null };
 };
 
 /** The form's proposal from control: categories and shops for a request. Grants nothing. */

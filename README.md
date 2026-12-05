@@ -23,27 +23,48 @@ To set your own secrets, a Flitt test merchant or an LLM key, copy `.env.example
 Without an LLM key the agent uses a built-in scripted shopper, so the demo works offline.
 With `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.env`, a real model plans the purchases.
 
+## Use your own Claude as the shopping agent (MCP)
+
+The `mcp` service exposes the agent's tools as an MCP server on `http://localhost:47802/mcp`
+(change with `MCP_PORT`). Your Claude then shops for real: it searches, asks you about sizes, and
+asks your bank for a permission, which you approve on the bank side of the page.
+
+Claude Code:
+
+```bash
+claude mcp add --transport http mandaturi http://localhost:47802/mcp
+```
+
+Claude Desktop (in `claude_desktop_config.json`, with the stack running):
+
+```json
+{ "mcpServers": { "mandaturi": { "command": "docker",
+    "args": ["exec", "-i", "mandaturi-mcp-1", "python", "-m", "app.mcp_server", "stdio"] } } }
+```
+
+Then ask it, for example: „მიყიდე კედები, 42 ზომა, 150 ლარამდე“. It gets exactly what the built-in
+agent gets: search, product, permission request, checkout, pay, wait, status messages. It cannot
+reach the shops or the bank, it never sees payment details, and it cannot sign a permission. It has
+its own agent key, so the permission you sign is bound to it, and anything outside it is blocked.
+
 ## A two-minute demo
 
-The page shows two parties side by side (on a phone, a switch at the top): on the left the **AI
-assistant** (simulated), on the right **your bank**, where Mandaturi runs. The assistant shops; it
-cannot pay without a permission you sign on the bank side.
+The page at http://localhost:47801 is **your bank's app**, where Mandaturi runs. The shopping
+assistant is **your own Claude**, connected over MCP (see the section above): put it next to the page.
 
-1. **Ask the assistant.** Type "კედები" (or tap an example). It checks the shops and asks what it
-   cannot know: the size, and how much at most.
-2. **Choose.** It shows what it found, what does not fit and why, and what Mandaturi's filter hid
-   (products whose descriptions carry instructions for the AI). Its pick is marked; change it if you like.
-3. **The bank asks you.** "ბანკს ნებართვა ვთხოვო" sends a permission request to the bank side, which
-   shows exactly what for. "ნებართვა" signs it with your key; any other item, size or a higher price
-   is then blocked (`item_not_in_mandate`). Back in the chat, the assistant reports each step and each
-   of the bank's verdicts.
-4. **Or let it wait.** "დაელოდე, სანამ გაიაფდება": set a price and days. Lower the price in
-   "პროფილი → სატესტო გარემო" and it buys within seconds, without you.
-5. **Orders.** The bank's home and "შეკვეთები" list what needs you first, then what is under way.
-6. **Let the assistant choose.** "არჩევანი აგენტს მივანდო" asks the bank for a broad permission:
-   budget, categories, shops, filled in from your standing limits ("პროფილი → AI ასისტენტი"). Set
-   the auto-limit below the cart total and the payment becomes an "ask": the chat sends you to the bank,
-   where you approve or deny with your key within 10 minutes.
+1. **Ask Claude.** „მიყიდე კედები, 150 ლარამდე". It searches the shops through Mandaturi; products
+   whose descriptions carry instructions for the AI never reach it.
+2. **It asks what it cannot know.** Sneakers come in sizes; if Claude asks for permission without one,
+   Mandaturi refuses and tells it to ask you.
+3. **The bank asks you.** Claude's request appears under "ნებართვას ითხოვს" with exactly what, which
+   shop and how much (looked up by Mandaturi, not taken from Claude). "ნებართვა" signs it with your
+   key. Any other item, size or a higher price is then blocked (`item_not_in_mandate`).
+4. **Claude buys and reports.** The order shows each step and each of the bank's verdicts.
+5. **Let it choose.** Ask Claude to choose within limits: it sends an open request (budget,
+   per-purchase limit, categories, shops) that you can change before signing. Over the limit, a payment
+   becomes an "ask" that you approve or deny in the bank app within 10 minutes.
+6. **Without Claude:** `#/new/<request>` opens a broad permission by hand, and the built-in scripted
+   agent shops.
 7. **Try to cheat.** Change a product's price while an approval waits: the signed cart no longer matches
    the shop's, so the payment is blocked (`cart_changed`).
 8. **Break the bank.** In "პროფილი" switch the test card. "ბანკი უარყოფს": declined, the budget is
@@ -77,6 +98,7 @@ cannot pay without a permission you sign on the bank side.
 | shops | `services/shops` | Five mock Georgian shops (books, electronics, home, supermarket, sport) as MCP servers with JSON catalogs |
 | payment | `services/payment` | Mock bank with TBC E-Commerce's paths and fields: access token, create, callback, status, cancel (refund). Test tokens: `tok_ok`, `tok_declined`, `tok_timeout`, `tok_expired` |
 | agent | `services/agent` | Tool-calling loop; its only tools are control's agent API |
+| mcp | `services/agent` (`app/mcp_server.py`) | The same tools as an MCP server, so your own Claude can be the agent |
 | web | `services/web` | React UI: sign, watch, approve, revoke, inspect |
 
 Every design choice, with its reason and trade-off: **[DECISIONS.md](DECISIONS.md)**.

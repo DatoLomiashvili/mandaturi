@@ -122,7 +122,7 @@ async def test_full_flow_over_http(h):
     ui_app, ag_app = build_ui_app(h.control), build_agent_app(h.control)
     async with client(ui_app, BROWSER_IP) as ui, client(ag_app, AGENT_IP, authorization="Bearer link") as ag:
         assert (await ui.post("/users/demo-user/keys", json={"jwk": public_jwk(h.user_key).model_dump()})).status_code == 200
-        assert (await ag.post("/agent/v1/register", json={"name": "agent-1", "jwk": public_jwk(h.agent_key).model_dump()})).status_code == 200
+        assert (await ag.post("/agent/v1/register", json={"name": "mandaturi-agent", "jwk": public_jwk(h.agent_key).model_dump()})).status_code == 200
         cnf_jwk = (await ui.get("/agents")).json()[0]["jwk"]
         assert cnf_jwk == public_jwk(h.agent_key).model_dump()
 

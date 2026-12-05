@@ -1,6 +1,6 @@
-// The demo has two parties on one page: the AI assistant (simulated) and the buyer's bank,
-// where Mandaturi runs. They talk through a permission request: the assistant asks, the bank
-// shows it to the buyer, the buyer signs or refuses.
+// The shopping assistant (the buyer's own Claude over MCP) and the buyer's bank, where Mandaturi
+// runs, talk through a permission request: the assistant asks, the bank shows it to the buyer,
+// the buyer signs or refuses.
 
 export type RequestItem = {
   merchant: string;
@@ -8,22 +8,34 @@ export type RequestItem = {
   title: string;
   category: string;
   unit_price: number;
+  quantity: number;
   options: Record<string, string>;
 };
 
+/** An assistant's permission request, kept by control. Titles and prices were looked up by control. */
 export type PermissionRequest = {
-  id: string;
-  convId: string; // which chat conversation asked
-  kind: "exact" | "broad"; // these items / let the assistant choose within limits
+  request_id: string;
+  agent_kid: string;
+  agent_name: string | null;
+  builtin: boolean; // the built-in scripted agent; otherwise e.g. the user's own Claude over MCP
+  kind: "exact" | "broad"; // these items / choose within limits
   task: string;
+  status: "pending" | "approved" | "denied";
+  mandate_id: string | null;
+  created_at: number;
   items: RequestItem[];
   total: number;
-  watching: boolean; // buy only when the price drops to `target`
+  watching: boolean;
   target: number;
   days: number;
-  status: "pending" | "approved" | "denied";
-  mandateId?: string;
+  budget?: number | null;
+  auto_limit?: number | null;
+  categories?: string[];
+  merchants?: string[];
 };
+
+export const assistantName = (r: Pick<PermissionRequest, "builtin" | "agent_name">) =>
+  r.builtin ? "ჩაშენებული აგენტი" : r.agent_name === "claude-mcp" ? "შენი Claude" : r.agent_name ?? "ასისტენტი";
 
 // ---- the buyer's standing limits for the assistant, set on the bank side
 

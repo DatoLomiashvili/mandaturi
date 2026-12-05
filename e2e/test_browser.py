@@ -73,16 +73,12 @@ def test_user_flow_screen_by_screen(web, stack):
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         shot = lambda name: page.screenshot(path=SHOTS / f"{name}.png", full_page=True)
 
-        # 1. home: ask for something
+        # 1. the bank's home, then a broad permission by hand (the built-in agent then shops;
+        #    with a user's Claude, the same request arrives from it over MCP)
         page.goto(web)
-        page.get_by_text("გამარჯობა").wait_for(timeout=15000)
+        page.get_by_text("შენი ბანკი").first.wait_for(timeout=15000)
         shot("01-home")
-        page.get_by_label("რა გიყიდო?").fill(task)
-        page.get_by_role("button", name="ძებნა").click()
-        # the shortlist first; this test continues with the broad mandate, where the agent chooses
-        page.get_by_text("მაღაზია შევამოწმე").wait_for(timeout=10000)
-        shot("01b-shortlist")
-        page.get_by_role("button", name="არჩევანი აგენტს მივანდო").click()
+        page.goto(f"{web}/#/new/{task}")
 
         # 2. new mandate, prefilled with the task
         page.get_by_text("ახალი მანდატი").first.wait_for()
@@ -156,11 +152,7 @@ def test_form_fills_scope_from_the_request(web, stack):
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 430, "height": 932}, locale="ka-GE")
-        page.goto(web)
-        page.get_by_text("გამარჯობა").wait_for(timeout=15000)
-        page.get_by_label("რა გიყიდო?").fill("მაცივარი მინდა, 700 ლარამდე")
-        page.get_by_role("button", name="ძებნა").click()
-        page.get_by_role("button", name="არჩევანი აგენტს მივანდო").click()
+        page.goto(f"{web}/#/new/მაცივარი მინდა, 700 ლარამდე")
         page.get_by_text("კატეგორია და მაღაზია ამის მიხედვით შევავსე").wait_for(timeout=10000)
         assert page.get_by_role("button", name="საყოფაცხოვრებო ტექნიკა").get_attribute("aria-pressed") == "true"
         assert page.get_by_role("button", name="ტექნიკის მაღაზია").get_attribute("aria-pressed") == "true"

@@ -416,6 +416,33 @@ at a time, and a request opens the bank side the way a push notification would.
 from control's `/shopping/options`; it is served by control here only because the demo has no model.
 The standing limits are kept in the browser and fill in broad requests; a bank would keep them.
 
+### D47. A user's own Claude can be the agent, over MCP
+**Why:** the demo's agent was a scripted shopper, and the task asks for an agent that decides
+dynamically. Rather than ship our own model key, the buyer connects the assistant they already use.
+**What:** `services/agent/app/mcp_server.py` serves the agent API as MCP tools (streamable HTTP for
+Claude Code, stdio through `docker exec` for Claude Desktop). It runs as its own service on the agent
+network with a second fixed address, which control's agent API now also accepts (`AGENT_IP` is a
+list). It has its own key and name (`claude-mcp`), so its mandates are bound to it and never handed
+to the built-in agent (run status `external`; "run again" is refused).
+**Permission requests moved to control:** an assistant asks (`/agent/v1/permission-requests`), the
+bank side lists the request, the buyer signs a mandate whose `cnf` must be the asking assistant's key,
+and control links the two. Titles, prices and sizes in a request are looked up by control in the
+shops, through the firewall; a product that comes in sizes cannot be requested without one. Searching
+and reading a product no longer need a mandate (the firewall still applies), so an assistant can look
+before it asks.
+**Limits:** the MCP port is open to anything on this computer, like the UI API. Which agent key a
+request names is not signed, so a caller of the agent API could name another registered agent; the
+buyer would then sign for that agent, which still pays only within the signed limits. Waiting for a
+lower price is not offered over MCP: a chat session does not stay open for days.
+
+### D48. The simulated chat is gone; the page is the bank
+**What:** with the buyer's own Claude as the assistant (D47), the page shows only the bank side:
+permission requests, orders, approvals, refunds, the journal. The in-page simulated chat (D46) and
+the shortlist it drew from `/shopping/options` are removed from the UI.
+**Trade-off:** someone without Claude has no assistant to talk to. `#/new/<request>` still opens a
+broad permission by hand, which the built-in scripted agent then carries out. `/shopping/options` and
+`POST /permission-requests` stay in the API (tested), unused by the page.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

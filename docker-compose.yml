@@ -34,7 +34,8 @@ services:
       # where the mock bank posts its callback; inside the merchant network, never published
       PAYMENT_CALLBACK_URL: http://control:8000/payments/callback
       AGENT_URL: http://agent:8003
-      AGENT_IP: 172.31.250.10
+      # the built-in agent and the MCP server: the only addresses the agent API accepts
+      AGENT_IP: 172.31.250.10,172.31.250.11
       PUBLIC_BASE_URL: http://localhost:${CONTROL_PORT:-47800}
       WEB_URL: http://localhost:${WEB_PORT:-47801}
       WEB_ORIGINS: http://localhost:${WEB_PORT:-47801},http://127.0.0.1:${WEB_PORT:-47801}
@@ -92,6 +93,29 @@ services:
         ipv4_address: 172.31.250.10
     depends_on: [control]
 
+  # Mandaturi's agent tools over MCP, so your own Claude can be the shopping agent.
+  # Claude Code:    claude mcp add --transport http mandaturi http://localhost:47802/mcp
+  # Claude Desktop: a stdio server, command "docker", args ["exec","-i","mandaturi-mcp-1","python","-m","app.mcp_server","stdio"]
+  # Like the built-in agent, it reaches only control's agent API (agentnet), never shops or the bank.
+  mcp:
+    build: ./services/agent
+    command: ["python", "-m", "app.mcp_server"]
+    environment:
+      AGENT_LINK_TOKEN: ${AGENT_LINK_TOKEN:-dev-agent-link-token}
+      CONTROL_AGENT_URL: http://control:8100
+      MCP_AGENT_KEY_PATH: /data/mcp_agent_key.pem
+      MCP_AGENT_NAME: claude-mcp
+      BANK_URL: http://localhost:${WEB_PORT:-47801}
+      MCP_ALLOWED_HOSTS: localhost:*,127.0.0.1:*
+    volumes:
+      - mcp-data:/data
+    ports:
+      - "127.0.0.1:${MCP_PORT:-47802}:8004"
+    networks:
+      agentnet:
+        ipv4_address: 172.31.250.11
+    depends_on: [control]
+
   web:
     build:
       context: ./services/web
@@ -114,3 +138,4 @@ networks:
 volumes:
   control-data: {}
   agent-data: {}
+  mcp-data: {}

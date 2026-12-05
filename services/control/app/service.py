@@ -187,7 +187,7 @@ class Control:
 
     # ================================================================ mandates
 
-    async def register_mandate(self, token: str) -> dict:
+    async def register_mandate(self, token: str, request_id: str | None = None) -> dict:
         now = self.clock()
         try:
             mandate = verify_open_mandate(token, self.store.trusted_user_keys())
@@ -212,10 +212,21 @@ class Control:
         unknown = [c for c in mandate.allowed_categories if c not in taxonomy.CATEGORIES]
         if unknown:
             raise ControlError(400, "unknown_category", f"ასეთი კატეგორია არ არის: {', '.join(unknown)}.")
+        request = self.store.permission_request(request_id) if request_id else None
+        if request_id and (request is None or request["status"] != "pending"):
+            raise ControlError(409, "request_not_pending", "ეს მოთხოვნა უკვე აღარ ელოდება პასუხს.")
+        if request is not None and request["agent_kid"] != agent_kid:
+            raise ControlError(400, "wrong_agent", "ნებართვა სხვა ასისტენტის გასაღებზეა გაცემული, ვიდრე ის, ვინც ითხოვა.")
+        builtin = self.store.agent_name(agent_kid) == self.settings.builtin_agent_name
         try:
             with self.db.transaction():
                 self.store.insert_mandate(mandate.mandate_id, mandate.user_id, agent_kid, token,
                                           mandate.model_dump(mode="json"), now)
+                if request is not None:
+                    self.store.resolve_permission_request(request["request_id"], "approved", now, mandate.mandate_id)
+                if not builtin:
+                    # an outside assistant (a user's own Claude over MCP) drives this mandate itself
+                    self.store.set_run(mandate.mandate_id, "external", now)
                 self._audit("user", "mandate_registered", mandate_id=mandate.mandate_id,
                             reason_text=mandate.task[:200],
                             ref=f"budget:{mandate.budget_total} auto_limit:{mandate.auto_limit_per_purchase}")
@@ -224,8 +235,98 @@ class Control:
                 raise ControlError(409, "mandate_exists") from exc
             raise
         self._emit("mandate_registered", mandate=self.mandate_view(mandate.mandate_id))
-        asyncio.get_running_loop().create_task(self._dispatch_to_agent(mandate.mandate_id))
+        if request is not None:
+            self._emit("permission_request", request=self.permission_request_view(request["request_id"]),
+                       mandate_id=mandate.mandate_id)
+        if builtin:
+            asyncio.get_running_loop().create_task(self._dispatch_to_agent(mandate.mandate_id))
         return self.mandate_view(mandate.mandate_id)
+
+    # ================================================================ permission requests
+
+    async def create_permission_request(self, body: dict[str, Any], builtin: bool) -> dict:
+        """An assistant asks for a permission; the buyer sees it in the bank app and signs or refuses.
+        Nothing here grants anything. What the buyer sees (titles, prices, variants) is looked up
+        by control in the shops, through the firewall, never taken from the assistant."""
+        if builtin:
+            agent_kid = self.store.agent_kid_by_name(self.settings.builtin_agent_name)
+        else:
+            agent_kid = body.get("agent_kid")
+        if not agent_kid or agent_kid not in self.store.agent_kids():
+            raise ControlError(400, "unknown_agent_key", "ეს ასისტენტი ბანკთან დაკავშირებული არ არის.")
+        kind = body["kind"]
+        out: dict[str, Any] = {"days": body.get("days") or 1}
+        if kind == "exact":
+            items = body.get("items") or []
+            if not items:
+                raise ControlError(400, "invalid_items", "ჩამოთვალე, რა უნდა იყიდოს.")
+            checked = []
+            for it in items:
+                if it["merchant"] not in self.shops.merchants:
+                    raise ControlError(400, "unknown_merchant", f"ასეთი მაღაზია არ არის: {it['merchant']}.")
+                try:
+                    raw = await self.shops.get_product(it["merchant"], it["sku"])
+                except ShopError as exc:
+                    raise ControlError(404, "unknown_product", f"{it['sku']}: ასეთი პროდუქტი არ არის.") from exc
+                product = firewall.check_product(it["merchant"], raw)
+                if isinstance(product, Quarantined):
+                    self._quarantine(product, "permission_request")
+                    raise ControlError(422, "product_quarantined", f"{it['sku']} ფაირვოლმა დაბლოკა.")
+                variants = {v.name: list(v.values) for v in product.variants}
+                options = it.get("options") or {}
+                for name, values in variants.items():
+                    if options.get(name) not in values:
+                        raise ControlError(422, "variant_required",
+                                           f"{product.title}: ჯერ მომხმარებელს ჰკითხე {name} ({', '.join(values)}).")
+                if set(options) - set(variants):
+                    raise ControlError(422, "invalid_items", f"{product.title}: ასეთი არჩევანი არ აქვს.")
+                checked.append({"merchant": product.merchant, "sku": product.sku, "title": product.title,
+                                "category": product.category, "unit_price": product.unit_price,
+                                "quantity": it.get("quantity", 1), "options": options})
+            total = sum(i["unit_price"] * i["quantity"] for i in checked)
+            target = body.get("wait_for_price")
+            if target is not None and (len(checked) != 1 or target >= checked[0]["unit_price"]):
+                raise ControlError(400, "invalid_target", "ფასს ერთ ნივთზე და მიმდინარე ფასზე ნაკლებზე დაველოდები.")
+            out |= {"items": checked, "total": target if target is not None else total,
+                    "watching": target is not None, "target": target or 0}
+        else:
+            categories = body.get("categories") or []
+            merchants = body.get("merchants") or []
+            if any(c not in taxonomy.CATEGORIES for c in categories) or any(m not in self.shops.merchants for m in merchants):
+                raise ControlError(400, "invalid_scope", "უცნობი კატეგორია ან მაღაზია.")
+            out |= {"items": [], "total": 0, "watching": False, "target": 0, "budget": body.get("budget"),
+                    "auto_limit": body.get("auto_limit"), "categories": categories, "merchants": merchants}
+        request_id = "pr-" + secrets.token_hex(6)
+        now = self.clock()
+        with self.db.transaction():
+            self.store.insert_permission_request(request_id, agent_kid, kind, body["task"][:500], out, now)
+            self._audit("agent", "permission_requested", ref=f"request:{request_id} agent:{self.store.agent_name(agent_kid)}",
+                        reason_text=body["task"][:200])
+        view = self.permission_request_view(request_id)
+        self._emit("permission_request", request=view)
+        return view
+
+    def permission_request_view(self, request_id: str) -> dict:
+        r = self.store.permission_request(request_id)
+        if r is None:
+            raise ControlError(404, "unknown_request")
+        agent = self.store.agent_name(r["agent_kid"])
+        return {"request_id": r["request_id"], "agent_kid": r["agent_kid"], "agent_name": agent,
+                "builtin": agent == self.settings.builtin_agent_name, "kind": r["kind"], "task": r["task"],
+                "status": r["status"], "mandate_id": r["mandate_id"], "created_at": r["created_at"], **r["body"]}
+
+    def permission_requests(self) -> list[dict]:
+        return [self.permission_request_view(r["request_id"]) for r in self.store.permission_requests()]
+
+    def deny_permission_request(self, request_id: str) -> dict:
+        now = self.clock()
+        with self.db.transaction():
+            if not self.store.resolve_permission_request(request_id, "denied", now):
+                raise ControlError(409, "request_not_pending", "ეს მოთხოვნა უკვე აღარ ელოდება პასუხს.")
+            self._audit("user", "permission_denied", ref=f"request:{request_id}")
+        view = self.permission_request_view(request_id)
+        self._emit("permission_request", request=view)
+        return view
 
     async def _dispatch_to_agent(self, mandate_id: str) -> bool:
         """Hand the mandate to the agent. If the agent does not answer, the run is marked
@@ -264,6 +365,8 @@ class Control:
         record = self._active_mandate(mandate_id)
         if record.run_status == "running":
             raise ControlError(409, "agent_running", "აგენტი უკვე მუშაობს.")
+        if self.store.agent_name(record.agent_kid) != self.settings.builtin_agent_name:
+            raise ControlError(409, "external_agent", "ამ ნებართვით შენი საკუთარი ასისტენტი მუშაობს; თავიდან მას სთხოვე.")
         with self.db.transaction():
             self._audit("user", "agent_run_requested", mandate_id=mandate_id)
         if not await self._dispatch_to_agent(mandate_id):
@@ -313,9 +416,10 @@ class Control:
 
     # ================================================================ agent tools: shopping
 
-    async def search(self, mandate_id: str, query: str, category: str | None, merchant: str | None,
+    async def search(self, mandate_id: str | None, query: str, category: str | None, merchant: str | None,
                      limit: int = 10) -> list[dict]:
-        self._active_mandate(mandate_id)
+        if mandate_id:
+            self._active_mandate(mandate_id)
         merchants = [merchant] if merchant else list(self.shops.merchants)
         if merchant and merchant not in self.shops.merchants:
             raise ControlError(404, "unknown_merchant")
@@ -482,8 +586,9 @@ class Control:
             "blocked": list(blocked.values()),
         }
 
-    async def get_product(self, mandate_id: str, merchant: str, sku: str) -> dict:
-        self._active_mandate(mandate_id)
+    async def get_product(self, mandate_id: str | None, merchant: str, sku: str) -> dict:
+        if mandate_id:
+            self._active_mandate(mandate_id)
         try:
             raw = await self.shops.get_product(merchant, sku)
         except ShopError as exc:

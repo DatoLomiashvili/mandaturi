@@ -14,7 +14,7 @@ Origin header, it must be one of WEB_ORIGINS.
 from __future__ import annotations
 
 import hmac
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +38,34 @@ class KeyIn(_In):
 
 class TokenIn(_In):
     token: Token
+
+
+class MandateIn(_In):
+    token: Token
+    request_id: Id | None = None  # the permission request this mandate answers, if any
+
+
+class RequestItemIn(_In):
+    merchant: Id
+    sku: Id
+    quantity: Annotated[int, Field(strict=True, ge=1, le=20)] = 1
+    options: dict[str, str] = Field(default_factory=dict, max_length=5)
+
+
+class PermissionRequestIn(_In):
+    """An assistant asks the buyer for a permission. Prices and titles are looked up by control,
+    never taken from the assistant."""
+
+    agent_kid: Annotated[str, StringConstraints(min_length=43, max_length=43)] | None = None
+    kind: Literal["exact", "broad"]
+    task: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    items: Annotated[list[RequestItemIn], Field(max_length=10)] = Field(default_factory=list)
+    wait_for_price: Annotated[int, Field(strict=True, ge=1)] | None = None  # exact, one item: buy at or below
+    days: Annotated[int, Field(strict=True, ge=1, le=30)] = 1
+    budget: Annotated[int, Field(strict=True, ge=1, le=10_000_000)] | None = None  # broad, tetri
+    auto_limit: Annotated[int, Field(strict=True, ge=0, le=10_000_000)] | None = None
+    categories: Annotated[list[Id], Field(max_length=20)] = Field(default_factory=list)
+    merchants: Annotated[list[Id], Field(max_length=10)] = Field(default_factory=list)
 
 
 class CallbackIn(BaseModel):
@@ -74,7 +102,7 @@ class OptionsIn(_In):
 
 
 class SearchIn(_In):
-    mandate_id: Id
+    mandate_id: Id | None = None  # none: looking before any permission exists (the firewall still applies)
     query: Annotated[str, StringConstraints(max_length=100)] = ""
     category: Id | None = None
     merchant: Id | None = None
@@ -82,7 +110,7 @@ class SearchIn(_In):
 
 
 class ProductIn(_In):
-    mandate_id: Id
+    mandate_id: Id | None = None
     merchant: Id
     sku: Id
 
@@ -129,7 +157,7 @@ def build_ui_app(control: Control) -> FastAPI:
 
     @app.middleware("http")
     async def guards(request: Request, call_next):
-        if s.agent_ip and _client_ip(request) == s.agent_ip:
+        if s.agent_ips and _client_ip(request) in s.agent_ips:
             return JSONResponse({"error": "forbidden_for_agent"}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path != "/wallet/flitt/return":
             ctype = request.headers.get("content-type", "")
@@ -178,8 +206,21 @@ def build_ui_app(control: Control) -> FastAPI:
         return await control.shopping_options(body.task, body.answers, body.max_price)
 
     @app.post("/mandates")
-    async def create_mandate(body: TokenIn) -> dict:
-        return await control.register_mandate(body.token)
+    async def create_mandate(body: MandateIn) -> dict:
+        return await control.register_mandate(body.token, body.request_id)
+
+    @app.get("/permission-requests")
+    def permission_requests() -> list[dict]:
+        return control.permission_requests()
+
+    @app.post("/permission-requests")
+    async def ui_permission_request(body: PermissionRequestIn) -> dict:
+        # the demo's simulated assistant, which runs in the page; it asks as the built-in agent
+        return await control.create_permission_request(body.model_dump(), builtin=True)
+
+    @app.post("/permission-requests/{request_id}/deny")
+    def deny_permission_request(request_id: str) -> dict:
+        return control.deny_permission_request(request_id)
 
     @app.get("/mandates")
     def list_mandates() -> list[dict]:
@@ -311,7 +352,7 @@ def build_agent_app(control: Control) -> FastAPI:
     async def guard(request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        if s.agent_ip and _client_ip(request) != s.agent_ip:
+        if s.agent_ips and _client_ip(request) not in s.agent_ips:
             return JSONResponse({"error": "forbidden"}, status_code=403)
         auth = request.headers.get("authorization", "")
         expected = f"Bearer {s.agent_link_token}"
@@ -336,6 +377,14 @@ def build_agent_app(control: Control) -> FastAPI:
     async def search(body: SearchIn) -> dict:
         products = await control.search(body.mandate_id, body.query, body.category, body.merchant, body.limit)
         return {"products": products}
+
+    @app.post("/agent/v1/permission-requests")
+    async def agent_permission_request(body: PermissionRequestIn) -> dict:
+        return await control.create_permission_request(body.model_dump(), builtin=False)
+
+    @app.get("/agent/v1/permission-requests/{request_id}")
+    def agent_permission_status(request_id: str) -> dict:
+        return control.permission_request_view(request_id)
 
     @app.post("/agent/v1/product")
     async def product(body: ProductIn) -> dict:
