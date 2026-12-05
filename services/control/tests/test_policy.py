@@ -20,6 +20,8 @@ from pydantic import ValidationError
 from app import reasons
 from app.mandates import OPEN_TYP, generate_private_key, public_jwk, trusted_key_entry
 from app.policy import Decision, decide
+from app.canonical import canonical_json
+from app.models import cart_hash, checkout_for_agent
 from app.reasons import ReasonCode
 
 from .conftest import HOUR, World
@@ -376,7 +378,7 @@ GEORGIAN = re.compile(r"[ა-ჿ]")
         reasons.merchant_not_allowed("x"), reasons.category_not_allowed("x"),
         reasons.payment_method_not_allowed("credit"), reasons.currency_mismatch("USD", "GEL"),
         reasons.cart_changed(), reasons.budget_exceeded(1, 2, 3), reasons.credit_requires_human(),
-        reasons.over_auto_limit(2, 1), reasons.within_mandate(),
+        reasons.over_auto_limit(2, 1), reasons.within_mandate(), reasons.delivery_not_in_mandate(),
     ],
 )
 def test_every_reason_text_is_georgian(text):
@@ -384,5 +386,73 @@ def test_every_reason_text_is_georgian(text):
 
 
 def test_reason_code_count_matches_policy_rows():
-    # 10 rows + 2a + 4a; a new code must come with a new row and new tests
-    assert len(ReasonCode) == 13
+    # 10 rows + 2a + 4a + 4b + 4c; a new code must come with a new row and new tests
+    assert len(ReasonCode) == 14
+
+
+# ---------------------------------------------------------------- row 4c: the signed delivery address
+
+HOME = {"label": "სახლი", "recipient": "ნინო ბერიძე", "phone": "+995 555 12 34 56", "country": "GE",
+        "city": "თბილისი", "line1": "ჭავჭავაძის გამზ. 12, ბ. 4"}
+WAREHOUSE = {"label": "აშშ საწყობი", "recipient": "Nino Beridze", "phone": "+995555123456", "country": "US",
+             "region": "DE", "city": "Wilmington", "line1": "100 Carrier Way", "line2": "Suite GE-48213",
+             "postal_code": "19801"}
+
+
+class TestRow4cDelivery:
+    def test_same_address_is_allowed(self, world):
+        m = world.open_mandate(delivery=HOME)
+        d = run(world, *world.tokens(world.checkout(delivery=HOME), m))
+        assert d.decision == "allow"
+
+    def test_an_address_abroad_is_fine_when_signed(self, world):
+        m = world.open_mandate(delivery=WAREHOUSE)
+        assert run(world, *world.tokens(world.checkout(delivery=WAREHOUSE), m)).decision == "allow"
+
+    @pytest.mark.parametrize("change", [
+        {"line1": "სხვა ქუჩა 1"}, {"recipient": "სხვა ადამიანი"}, {"phone": "+995 599 00 00 00"},
+        {"country": "AM"}, {"line2": "Suite 1"}, {"note": "კარი ღიაა"},
+    ])
+    def test_any_change_to_the_address_blocks(self, world, change):
+        m = world.open_mandate(delivery=HOME)
+        d = run(world, *world.tokens(world.checkout(delivery=HOME | change), m))
+        assert (d.decision, d.reason_code) == ("block", ReasonCode.DELIVERY_NOT_IN_MANDATE)
+
+    def test_a_cart_without_the_address_blocks(self, world):
+        m = world.open_mandate(delivery=HOME)
+        d = run(world, *world.tokens(world.checkout(), m))
+        assert d.reason_code == ReasonCode.DELIVERY_NOT_IN_MANDATE
+
+    def test_an_address_the_user_never_gave_blocks(self, world):
+        d = run(world, *world.tokens(world.checkout(delivery=HOME)))  # mandate has no delivery
+        assert d.reason_code == ReasonCode.DELIVERY_NOT_IN_MANDATE
+
+    def test_address_comes_before_payment_method(self, world):
+        m = world.open_mandate(delivery=HOME, allowed_payment_methods=["card"])
+        d = run(world, *world.tokens(world.checkout(delivery=WAREHOUSE), m, payment_method="credit"))
+        assert d.reason_code == ReasonCode.DELIVERY_NOT_IN_MANDATE
+
+
+class TestDeliveryInTheCartHash:
+    def test_a_cart_without_delivery_hashes_as_before(self, world):
+        co = world.checkout()
+        legacy = co.model_dump(mode="json")
+        legacy.pop("delivery")
+        assert cart_hash(co) == "sha256:" + hashlib.sha256(canonical_json(legacy)).hexdigest()
+
+    def test_the_agent_sees_a_digest_and_signs_it(self, world):
+        co = world.checkout(delivery=HOME)
+        seen = checkout_for_agent(co)
+        text = json.dumps(seen, ensure_ascii=False)
+        assert "ჭავჭავაძის" not in text and "555" not in text and "ნინო" not in text
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", seen["delivery"])
+        # the agent hashes exactly what it was shown (services/agent/app/signing.py)
+        assert cart_hash(co) == "sha256:" + hashlib.sha256(canonical_json(seen)).hexdigest()
+
+    def test_a_different_address_is_a_different_cart(self, world):
+        assert cart_hash(world.checkout(delivery=HOME)) != cart_hash(world.checkout(delivery=HOME | {"line1": "x"}))
+
+    @pytest.mark.parametrize("bad", [{"phone": "call me"}, {"country": "Georgia"}, {"city": ""}, {"extra": "x"}])
+    def test_malformed_addresses_are_rejected(self, world, bad):
+        with pytest.raises(ValidationError):
+            world.open_mandate(delivery=HOME | bad)

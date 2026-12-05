@@ -46,7 +46,16 @@ from .mandates import (
     verify_open_mandate,
     verify_user_statement,
 )
-from .models import ApprovalStatement, Checkout, EcPublicJwk, KeyEndorsement, RefundStatement, RevokeStatement
+from .models import (
+    ApprovalStatement,
+    Checkout,
+    Delivery,
+    EcPublicJwk,
+    KeyEndorsement,
+    RefundStatement,
+    RevokeStatement,
+    checkout_for_agent,
+)
 from .money import format_gel
 from .payments import ChargeRequest, PaymentAdapter, confirms
 from .payments.flitt import FlittAdapter
@@ -63,6 +72,7 @@ ACTIVITY_WINDOW_SECONDS = 3 * 3600  # what an assistant looked at counts towards
 CLOCK_SKEW_SECONDS = 60
 DISPATCH_RETRY_SECONDS = 10
 STATEMENT_MAX_AGE = 5 * 60  # signed approvals/revocations must be fresh
+MAX_ADDRESSES = 20
 MOCK_TOKENS = ("tok_ok", "tok_declined", "tok_timeout", "tok_expired")
 
 
@@ -507,6 +517,17 @@ class Control:
         self._emit("mandate_revoked", mandate=self.mandate_view(mandate_id))
         return self.mandate_view(mandate_id)
 
+    @staticmethod
+    def agent_claims(claims: dict[str, Any]) -> dict[str, Any]:
+        """A mandate as the agent may see it: where it goes only as a label, city and country.
+        The agent does not need the street, the name or the phone to shop, so it never gets them."""
+        out = {k: v for k, v in claims.items() if k != "delivery"}
+        d = claims.get("delivery")
+        if d:
+            out["delivery"] = {"label": d["label"], "city": d["city"], "country": d["country"],
+                               "note": "the full address goes from the bank to the shop; you do not need it"}
+        return out
+
     def mandate_view(self, mandate_id: str) -> dict:
         record = self.store.mandate(mandate_id)
         if record is None:
@@ -712,7 +733,10 @@ class Control:
         return result.model_dump()
 
     async def create_checkout(self, mandate_id: str, merchant: str, items: list[dict[str, Any]]) -> dict:
-        self._active_mandate(mandate_id)
+        """The cart as the agent sees and signs it (models.checkout_for_agent). Where it goes is not
+        the agent's to say: control gives the shop the address from the signed mandate."""
+        record = self._active_mandate(mandate_id)
+        delivery = record.claims.get("delivery")
         if not items or len(items) > 20:
             raise ControlError(400, "invalid_items")
         clean_items = []
@@ -740,7 +764,7 @@ class Control:
                 self._quarantine(checked, "checkout", mandate_id)
                 raise ControlError(422, "checkout_rejected", f"{it['sku']} is quarantined")
         try:
-            raw = await self.shops.create_checkout(merchant, clean_items)
+            raw = await self.shops.create_checkout(merchant, clean_items, delivery)
             checkout = firewall.check_checkout(merchant, raw)
         except ShopError as exc:
             if "choose " in str(exc):  # the product comes in sizes and none was given
@@ -752,7 +776,7 @@ class Control:
         self._emit("agent_action", mandate_id=mandate_id, action="checkout", merchant=merchant,
                    checkout_id=checkout.checkout_id, total=checkout.total, lines=len(checkout.lines),
                    items=items_of(checkout.model_dump(mode="json")))
-        return checkout.model_dump(mode="json")
+        return checkout_for_agent(checkout)
 
     async def agent_message(self, mandate_id: str, text: str, final: bool) -> None:
         self._active_mandate_or_any(mandate_id)
@@ -1153,6 +1177,55 @@ class Control:
                 "amount_text": format_gel(pay["amount"]), "detail": pay["detail"],
             },
         }
+
+    # ================================================================ delivery addresses (the buyer's address book)
+
+    def addresses(self) -> list[dict]:
+        """The buyer's saved addresses, the default first. Only the bank app reads these; a mandate
+        carries a signed copy of the one the buyer picked, and the agent never sees either."""
+        book = self.store.get_setting("addresses", []) or []
+        return sorted(book, key=lambda a: not a.get("default"))
+
+    def save_address(self, address_id: str | None, fields: dict[str, Any], default: bool) -> dict:
+        try:
+            clean = Delivery.model_validate(fields).model_dump(mode="json")
+        except ValidationError as exc:
+            raise ControlError(400, "invalid_address", "მისამართი ბოლომდე არ არის შევსებული.") from exc
+        book = self.store.get_setting("addresses", []) or []
+        if address_id is None:
+            if len(book) >= MAX_ADDRESSES:
+                raise ControlError(400, "too_many_addresses", f"მისამართების ლიმიტი {MAX_ADDRESSES}-ია.")
+            address_id = "adr-" + secrets.token_hex(5)
+            book.append({"address_id": address_id})
+        entry = next((a for a in book if a["address_id"] == address_id), None)
+        if entry is None:
+            raise ControlError(404, "unknown_address")
+        entry.clear()
+        entry.update({"address_id": address_id, "default": default, **clean})
+        if entry["default"]:
+            for a in book:
+                a["default"] = a is entry
+        elif not any(a.get("default") for a in book):
+            book[0]["default"] = True  # there is always one to preselect
+        with self.db.transaction():
+            self.store.set_setting("addresses", book)
+            # the audit log is permanent, so it records that an address changed, never the address
+            self._audit("user", "address_saved", ref=f"address:{address_id} country:{clean['country']}")
+        self._emit("addresses", count=len(book))
+        return entry
+
+    def delete_address(self, address_id: str) -> dict:
+        book = self.store.get_setting("addresses", []) or []
+        rest = [a for a in book if a["address_id"] != address_id]
+        if len(rest) == len(book):
+            raise ControlError(404, "unknown_address")
+        if rest and not any(a.get("default") for a in rest):
+            rest[0]["default"] = True
+        with self.db.transaction():
+            self.store.set_setting("addresses", rest)
+            self._audit("user", "address_deleted", ref=f"address:{address_id}")
+        self._emit("addresses", count=len(rest))
+        return {"ok": True}
 
     # ================================================================ wallet (payment method on file)
 

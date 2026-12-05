@@ -139,6 +139,9 @@ export const WHY: Record<string, string> = {
   unknown_payment: "ეს გადახდა ვერ მოიძებნა.",
   agent_unreachable: "აგენტი არ პასუხობს. ცოტა ხანში თავად ვცდი ხელახლა.",
   agent_running: "აგენტი უკვე მუშაობს.",
+  delivery_not_in_mandate: "მაღაზიის შეკვეთაში მისამართი არ ემთხვევა იმას, რაც შენ დაადასტურე.",
+  invalid_address: "მისამართი ბოლომდე არ არის შევსებული.",
+  too_many_addresses: "მისამართების ლიმიტი 20-ია. ჯერ რომელიმე წაშალე.",
 };
 export const why = (code: string | null | undefined, fallback = "") => (code && WHY[code]) || fallback || code || "";
 
@@ -165,6 +168,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   demo_price_changed: "დემო: ფასი შეიცვალა",
   agent_run_requested: "აგენტი ხელახლა გაეშვა",
   demo_user_keys_cleared: "დემო: გასაღებები წაიშალა",
+  address_saved: "მიწოდების მისამართი შეინახე",
+  address_deleted: "მიწოდების მისამართი წაშალე",
 };
 
 // Map any audit decision value onto one of the three verdict colours.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarBlank, CaretDown, Lock, MagicWand, PauseCircle, ShieldCheck, Storefront, Tag, Wallet, WarningCircle } from "@phosphor-icons/react";
-import { api, type Agent, type MandateView, type Suggestion } from "../lib/api";
+import { CalendarBlank, CaretDown, Lock, MagicWand, MapPin, PauseCircle, ShieldCheck, Storefront, Tag, Wallet, WarningCircle } from "@phosphor-icons/react";
+import { AddressPicker, toDelivery } from "./Address";
+import { api, type Address, type Agent, type MandateView, type Suggestion } from "../lib/api";
 import { nowSeconds, randomId } from "../lib/crypto";
 import { loadLimits } from "../lib/demo";
 import { USER_ID, type Signer } from "../lib/hooks";
@@ -98,6 +99,7 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
   const [merchants, setMerchants] = useState<string[]>(preset?.merchants ?? []);
   const [methods, setMethods] = useState(["card", "credit"]);
   const [creditHuman, setCreditHuman] = useState(limits.creditHuman);
+  const [address, setAddress] = useState<Address | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -165,6 +167,7 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
       : !categories.length && !anyCategory ? "აირჩიე ერთი კატეგორია მაინც, ან მონიშნე „ნებისმიერი კატეგორია“."
       : !merchants.length ? "აირჩიე ერთი მაღაზია მაინც."
       : !methods.length ? "აირჩიე გადახდის ერთი მეთოდი მაინც."
+      : !address ? "აირჩიე, სად მოგიტანონ."
       : null;
     if (problem) {
       setError(problem);
@@ -189,6 +192,8 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
         allowed_merchants: merchants,
         allowed_payment_methods: methods,
         credit_requires_human: creditHuman,
+        // a copy of the address, signed: the bank gives it to the shop, and only it
+        delivery: toDelivery(address!),
         // starts a few minutes back, so a slightly fast clock on this device does not matter
         nbf: now - 300,
         exp: now + Math.round(hoursN * 3600),
@@ -205,7 +210,7 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
   const hoursN = Number(hours.replace(",", "."));
   const shopNames = merchants.map((m) => MERCHANTS[m] ?? m).join(", ");
   const scopeText = anyCategory ? "ნებისმიერი რამ" : categories.map((k) => CATEGORIES[k] ?? k).join(", ");
-  const ready = task.trim() && budgetT > 0 && limitT >= 0 && limitT <= budgetT && merchants.length > 0 && (anyCategory || categories.length > 0);
+  const ready = task.trim() && budgetT > 0 && limitT >= 0 && limitT <= budgetT && merchants.length > 0 && (anyCategory || categories.length > 0) && !!address;
 
   return (
     <form onSubmit={submit} className="space-y-4">
@@ -306,6 +311,10 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
         </label>
       </Section>
 
+      <Section icon={<MapPin size={I} />} title="სად მოგიტანონ">
+        <AddressPicker value={address} onChange={setAddress} />
+      </Section>
+
       <Section icon={<CalendarBlank size={I} />} title="რამდენ ხანს მოქმედებს">
         <div className="flex flex-wrap items-center gap-1.5">
           {DURATIONS.map(([h, label]) => (
@@ -326,7 +335,7 @@ export function MandateForm({ signer, onCreated, initialTask, agentKid, requestI
           <p>
             <span className="font-semibold">რას აწერ ხელს. </span>
             აგენტი თავად აირჩევს და იყიდის: {scopeText} (მაღაზია: {shopNames}), სულ არაუმეტეს {gel(budgetT)}-ისა.
-            {" "}{gel(limitT)}-ზე მეტ კალათაზე დაგეკითხება. ამის გარეთ ვერაფერს იყიდის.
+            {" "}{gel(limitT)}-ზე მეტ კალათაზე დაგეკითხება.{address ? ` მიწოდება: ${address.label}, ${address.city}.` : ""} ამის გარეთ ვერაფერს იყიდის.
           </p>
         </div>
       )}

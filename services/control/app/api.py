@@ -98,6 +98,22 @@ class CallbackIn(BaseModel):
     PaymentId: Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
+class AddressIn(_In):
+    """One delivery address in the buyer's book. Checked in full against models.Delivery."""
+
+    label: Annotated[str, StringConstraints(max_length=40)]
+    recipient: Annotated[str, StringConstraints(max_length=100)]
+    phone: Annotated[str, StringConstraints(max_length=30)]
+    country: Annotated[str, StringConstraints(max_length=2)]
+    region: Annotated[str, StringConstraints(max_length=60)] = ""
+    city: Annotated[str, StringConstraints(max_length=60)]
+    line1: Annotated[str, StringConstraints(max_length=120)]
+    line2: Annotated[str, StringConstraints(max_length=120)] = ""
+    postal_code: Annotated[str, StringConstraints(max_length=20)] = ""
+    note: Annotated[str, StringConstraints(max_length=200)] = ""
+    default: bool = False
+
+
 class WalletIn(_In):
     provider: str
     mock_token: str | None = None
@@ -192,7 +208,7 @@ def build_ui_app(control: Control) -> FastAPI:
         return await call_next(request)
 
     app.add_middleware(
-        CORSMiddleware, allow_origins=s.web_origins, allow_methods=["GET", "POST", "PUT"],
+        CORSMiddleware, allow_origins=s.web_origins, allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Content-Type", "Last-Event-ID"], allow_credentials=False,
     )
 
@@ -328,6 +344,23 @@ def build_ui_app(control: Control) -> FastAPI:
         return StreamingResponse(control.events.stream(last), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    # ---- delivery addresses
+    @app.get("/addresses")
+    def addresses() -> list[dict]:
+        return control.addresses()
+
+    @app.post("/addresses")
+    def add_address(body: AddressIn) -> dict:
+        return control.save_address(None, body.model_dump(exclude={"default"}), body.default)
+
+    @app.put("/addresses/{address_id}")
+    def edit_address(address_id: Id, body: AddressIn) -> dict:
+        return control.save_address(address_id, body.model_dump(exclude={"default"}), body.default)
+
+    @app.delete("/addresses/{address_id}")
+    def delete_address(address_id: Id) -> dict:
+        return control.delete_address(address_id)
+
     # ---- wallet (payment method on file)
     @app.get("/wallet")
     def wallet() -> dict:
@@ -408,7 +441,7 @@ def build_agent_app(control: Control) -> FastAPI:
     @app.get("/agent/v1/mandates/{mandate_id}")
     def mandate(mandate_id: Id) -> dict:
         view = control.mandate_view(mandate_id)
-        return {k: view[k] for k in ("mandate_id", "status", "claims", "spent")}
+        return {k: view[k] for k in ("mandate_id", "status", "spent")} | {"claims": control.agent_claims(view["claims"])}
 
     @app.post("/agent/v1/search")
     async def search(body: SearchIn) -> dict:
@@ -439,7 +472,12 @@ def build_agent_app(control: Control) -> FastAPI:
     @app.post("/agent/v1/checkouts")
     async def checkout(body: CheckoutIn) -> dict:
         items = [i.model_dump() for i in body.items]
-        return {"checkout": await control.create_checkout(body.mandate_id, body.merchant, items)}
+        co = await control.create_checkout(body.mandate_id, body.merchant, items)
+        out: dict[str, Any] = {"checkout": co}
+        if "delivery" in co:
+            d = control.agent_claims(control.mandate_view(body.mandate_id)["claims"])["delivery"]
+            out["delivery_to"] = f"{d['label']}: {d['city']}, {d['country']}"
+        return out
 
     @app.post("/agent/v1/payments")
     async def pay(body: PayIn) -> dict:

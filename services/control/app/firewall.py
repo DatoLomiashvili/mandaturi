@@ -352,7 +352,9 @@ def check_checkout(merchant: str, raw: Any) -> Checkout:
         raise CheckoutRejected(merchant, ["schema"], _sample(raw), [_schema_evidence(exc)]) from None
     if checkout.merchant != merchant:  # a shop cannot claim to be another shop
         raise CheckoutRejected(merchant, ["merchant_mismatch"], _sample(raw), [checkout.merchant])
-    found = explain_object(checkout.model_dump())
+    # the delivery address is the user's own text, given to the shop from the signed mandate and
+    # compared with it exactly (policy rule 4c); a courier note is not an instruction to scan for
+    found = explain_object(checkout.model_dump(exclude={"delivery"}))
     if found:
         rules = sorted(found)
         raise CheckoutRejected(merchant, rules, _sample(raw), [found[r] for r in rules])

@@ -291,7 +291,8 @@ class Shop:
         self.reader = reader
         self.registry = registry  # sku -> url, for every product looked up (all shops share it)
         self.save = save
-        self.checkouts: dict[str, list[dict[str, Any]]] = {}
+        # checkout_id -> {"items": [...], "delivery": the address control gave, or None}
+        self.checkouts: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
     async def lookup(self, url: str) -> dict[str, Any]:
@@ -310,16 +311,20 @@ class Shop:
 
     async def render(self, checkout_id: str, max_age: float) -> dict[str, Any]:
         lines = []
-        for item in self.checkouts[checkout_id]:
+        cart = self.checkouts[checkout_id]
+        for item in cart["items"]:
             p = await self.product(item["sku"], max_age)
             if p["stock"] <= 0:  # sold out since the cart was made: the bank must not pay for it
                 raise ShopPageError(f"{p['title']}: out of stock at the shop")
             lines.append({"sku": p["sku"], "title": p["title"], "category": p["category"],
                           "quantity": item["quantity"], "unit_price": p["unit_price"], "options": {}})
-        return {"checkout_id": checkout_id, "merchant": self.merchant, "currency": "GEL", "lines": lines,
-                "total": sum(line["quantity"] * line["unit_price"] for line in lines)}
+        out = {"checkout_id": checkout_id, "merchant": self.merchant, "currency": "GEL", "lines": lines,
+               "total": sum(line["quantity"] * line["unit_price"] for line in lines)}
+        if cart.get("delivery"):
+            out["delivery"] = copy.deepcopy(cart["delivery"])
+        return out
 
-    async def create_checkout(self, items: list[CartItem]) -> dict[str, Any]:
+    async def create_checkout(self, items: list[CartItem], delivery: dict[str, str] | None = None) -> dict[str, Any]:
         if not items:
             raise ShopPageError("cart is empty")
         merged: dict[str, int] = {}
@@ -332,7 +337,8 @@ class Shop:
             merged[it.sku] = merged.get(it.sku, 0) + it.quantity
         with self._lock:
             checkout_id = "rco-" + secrets.token_hex(6)
-            self.checkouts[checkout_id] = [{"sku": s, "quantity": q} for s, q in merged.items()]
+            self.checkouts[checkout_id] = {"items": [{"sku": s, "quantity": q} for s, q in merged.items()],
+                                           "delivery": dict(delivery) if delivery else None}
         return await self.render(checkout_id, PRICE_TTL)
 
     async def get_checkout(self, checkout_id: str) -> dict[str, Any]:
@@ -367,9 +373,10 @@ def build_mcp(shop: Shop) -> MCPServer:
         return await guarded("product", shop.product(sku))
 
     @server.tool()
-    async def create_checkout(items: list[CartItem]) -> dict[str, Any]:
-        """A simulated cart at this shop, at the shop's current prices. Nothing is ordered at the shop."""
-        return await guarded("checkout", shop.create_checkout(items))
+    async def create_checkout(items: list[CartItem], delivery: dict[str, str] | None = None) -> dict[str, Any]:
+        """A simulated cart at this shop, at the shop's current prices, to be sent to `delivery`.
+        Nothing is ordered at the shop."""
+        return await guarded("checkout", shop.create_checkout(items, delivery))
 
     @server.tool()
     async def get_checkout(checkout_id: str) -> dict[str, Any]:

@@ -65,7 +65,8 @@ class Shop:
             self.display_name: str = data["display_name"]
             self.currency: str = data["currency"]
             self.products: dict[str, dict[str, Any]] = {p["sku"]: p for p in data["products"]}
-            self.checkouts: dict[str, list[dict[str, Any]]] = {}
+            # checkout_id -> {"items": [...], "delivery": the address control gave, or None}
+            self.checkouts: dict[str, dict[str, Any]] = {}
 
     # ---------------------------------------------------------------- operations
 
@@ -89,7 +90,8 @@ class Shop:
 
     def _render(self, checkout_id: str) -> dict[str, Any]:
         lines = []
-        for item in self.checkouts[checkout_id]:
+        cart = self.checkouts[checkout_id]
+        for item in cart["items"]:
             p = self.products[item["sku"]]
             lines.append({"sku": p["sku"], "title": p["title"], "category": p["category"],
                           "quantity": item["quantity"], "unit_price": p["unit_price"],
@@ -98,10 +100,13 @@ class Shop:
         for line in lines:
             if isinstance(line["unit_price"], int):
                 total += line["quantity"] * line["unit_price"]
-        return {"checkout_id": checkout_id, "merchant": self.merchant, "currency": self.currency,
-                "lines": lines, "total": total}
+        out = {"checkout_id": checkout_id, "merchant": self.merchant, "currency": self.currency,
+               "lines": lines, "total": total}
+        if cart.get("delivery"):
+            out["delivery"] = copy.deepcopy(cart["delivery"])
+        return out
 
-    def create_checkout(self, items: list[CartItem]) -> dict[str, Any]:
+    def create_checkout(self, items: list[CartItem], delivery: dict[str, str] | None = None) -> dict[str, Any]:
         if not items:
             raise ValueError("cart is empty")
         merged: dict[str, int] = {}
@@ -127,7 +132,10 @@ class Shop:
             if len(self.checkouts) >= MAX_CHECKOUTS:
                 self.checkouts.pop(next(iter(self.checkouts)))
             checkout_id = "co-" + secrets.token_hex(6)
-            self.checkouts[checkout_id] = [{"sku": s, "quantity": q, "options": chosen[s]} for s, q in merged.items()]
+            self.checkouts[checkout_id] = {
+                "items": [{"sku": s, "quantity": q, "options": chosen[s]} for s, q in merged.items()],
+                "delivery": dict(delivery) if delivery else None,
+            }
         return self._render(checkout_id)
 
     def get_checkout(self, checkout_id: str) -> dict[str, Any]:
@@ -155,9 +163,10 @@ def build_mcp(shop: Shop) -> MCPServer:
         return {"product": shop.product(sku)}
 
     @server.tool()
-    def create_checkout(items: list[CartItem]) -> dict[str, Any]:
-        """Create a checkout (cart with prices and total) from SKUs and quantities."""
-        return {"checkout": shop.create_checkout(items)}
+    def create_checkout(items: list[CartItem], delivery: dict[str, str] | None = None) -> dict[str, Any]:
+        """Create a checkout (cart with prices and total) from SKUs and quantities, to be sent to
+        `delivery` (recipient, phone, country, city, line1, ...)."""
+        return {"checkout": shop.create_checkout(items, delivery)}
 
     @server.tool()
     def get_checkout(checkout_id: str) -> dict[str, Any]:

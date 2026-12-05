@@ -98,6 +98,9 @@ export function compareWithMandate(
       ? { state: "ok", text: `მაღაზია სიაშია: ${MERCHANTS[cart.merchant] ?? cart.merchant}` }
       : { state: "fail", text: `მაღაზია სიაში არ არის: ${MERCHANTS[cart.merchant] ?? cart.merchant}` },
   );
+  if (c.delivery) {
+    rows.push({ state: "ok", text: `მიწოდება: ${c.delivery.label}, ${c.delivery.city}` });
+  }
   if (cart.method === "credit" && c.credit_requires_human) {
     rows.push({ state: "ask", text: "განვადება: ყოველთვის შენი დასტურით" });
   }

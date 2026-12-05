@@ -64,8 +64,11 @@ class FakeShops:
             p = self.catalog[merchant][it["sku"]]
             lines.append({"sku": p["sku"], "title": p["title"], "category": p["category"],
                           "quantity": it["quantity"], "unit_price": p["unit_price"]})
-        return {"checkout_id": cid, "merchant": merchant, "currency": "GEL", "lines": lines,
-                "total": sum(line["quantity"] * line["unit_price"] for line in lines)}
+        out = {"checkout_id": cid, "merchant": merchant, "currency": "GEL", "lines": lines,
+               "total": sum(line["quantity"] * line["unit_price"] for line in lines)}
+        if self.checkouts[cid].get("delivery"):
+            out["delivery"] = copy.deepcopy(self.checkouts[cid]["delivery"])
+        return out
 
     async def lookup(self, merchant: str, url: str) -> Any:
         self._check(merchant, "lookup")
@@ -87,13 +90,14 @@ class FakeShops:
             raise ShopError("not found")
         return copy.deepcopy(self.catalog[merchant][sku])
 
-    async def create_checkout(self, merchant: str, items: list[dict[str, Any]]) -> Any:
+    async def create_checkout(self, merchant: str, items: list[dict[str, Any]],
+                              delivery: dict[str, Any] | None = None) -> Any:
         self._check(merchant, "create_checkout")
         for it in items:
             if it["sku"] not in self.catalog[merchant]:
                 raise ShopError("unknown sku")
         cid = f"co-{merchant[:3]}-{next(self._ids):04d}"
-        self.checkouts[cid] = {"items": items}
+        self.checkouts[cid] = {"items": items, "delivery": copy.deepcopy(delivery)}
         return self._render(merchant, cid)
 
     async def get_checkout(self, merchant: str, checkout_id: str) -> Any:

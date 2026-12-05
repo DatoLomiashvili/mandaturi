@@ -25,6 +25,8 @@ export const api = {
   get: <T,>(path: string) => call<T>("GET", path),
   post: <T,>(path: string, body: unknown = {}) => call<T>("POST", path, body),
   put: <T,>(path: string, body: unknown) => call<T>("PUT", path, body),
+  // a JSON body even when empty: control's CSRF guard wants every state change as JSON
+  del: <T,>(path: string) => call<T>("DELETE", path, {}),
 };
 
 // ---- shapes returned by control
@@ -58,9 +60,29 @@ export type MandateClaims = {
   /** The exact things the buyer chose from the shortlist; empty for a broad mandate. */
   items?: MandateItem[];
   wait_for_price?: boolean;
+  /** Where the shop sends it: a signed copy of the address the buyer picked. */
+  delivery?: Delivery | null;
   nbf: number;
   exp: number;
 };
+
+/** A delivery address, as signed into a mandate (control's models.Delivery). */
+export type Delivery = {
+  label: string;
+  recipient: string;
+  phone: string;
+  /** ISO 3166-1 alpha-2, e.g. GE, US, CN */
+  country: string;
+  region: string;
+  city: string;
+  line1: string;
+  line2: string;
+  postal_code: string;
+  note: string;
+};
+
+/** One address in the buyer's book, kept by the bank. */
+export type Address = Delivery & { address_id: string; default: boolean };
 
 export type MandateItem = { merchant: string; sku: string; title: string; options?: Record<string, string>; quantity?: number; max_unit_price: number };
 

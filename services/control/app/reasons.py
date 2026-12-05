@@ -18,6 +18,7 @@ class ReasonCode(StrEnum):
     MERCHANT_NOT_ALLOWED = "merchant_not_allowed"  # rule 3
     CATEGORY_NOT_ALLOWED = "category_not_allowed"  # rule 4
     ITEM_NOT_IN_MANDATE = "item_not_in_mandate"  # rule 4b (exact items, DECISIONS D44)
+    DELIVERY_NOT_IN_MANDATE = "delivery_not_in_mandate"  # rule 4c (signed address, DECISIONS D52)
     PAYMENT_METHOD_NOT_ALLOWED = "payment_method_not_allowed"  # rule 4a (addition, DECISIONS D9)
     CURRENCY_MISMATCH = "currency_mismatch"  # rule 5
     CART_CHANGED = "cart_changed"  # rule 6
@@ -74,6 +75,10 @@ def item_too_many(title: str, chosen: int, got: int) -> str:
 
 def item_price_above(title: str, price: int, agreed: int) -> str:
     return f"„{title}“ ახლა {format_gel(price)} ღირს, შენ კი {format_gel(agreed)}-მდე დათანხმდი."
+
+
+def delivery_not_in_mandate() -> str:
+    return "მაღაზიის შეკვეთაში მიწოდების მისამართი არ ემთხვევა იმას, რაც შენ დაადასტურე."
 
 
 def payment_method_not_allowed(method: str) -> str:

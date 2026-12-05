@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CheckCircle, Lock, PauseCircle, XCircle } from "@phosphor-icons/react";
 import { Card, Checks, Label, Screen, Thumb, TopBar, btn } from "../components/ui";
+import { DeliveryLine } from "../components/Address";
 import { api, ApiError } from "../lib/api";
 import { nowSeconds } from "../lib/crypto";
 import { compareWithMandate, optionsText } from "../lib/derive";
@@ -98,6 +99,7 @@ export function Approval({ s, id, signer }: { s: ControlState; id?: string; sign
             <span className="text-[15px] font-semibold">სულ</span>
             <span className="text-[22px] font-bold num">{gel(a.total)}</span>
           </div>
+          {m.claims.delivery && <div className="mt-3 border-t border-line pt-3"><DeliveryLine d={m.claims.delivery} /></div>}
         </Card>
 
         <Card>

@@ -483,6 +483,23 @@ be ordered today: the JSON-LD value must be InStock, InStoreOnly, OnlineOnly or 
 as out of stock. The cart re-read right before paying now checks stock as well as price, so an item
 that sells out after the cart was made is not paid for.
 
+### D52. The delivery address is signed into the mandate, and the agent never reads it
+**What:** The buyer keeps addresses in the bank (any country: many buyers ship to a transport company's
+warehouse in the US or China, with their customer code in line 2). Signing a permission means picking
+one; the mandate carries a copy (`delivery`), so editing the address book later changes no signed
+mandate. When the agent creates a cart, control, not the agent, gives the shop that address. Rule 4c
+blocks a payment if the shop's cart does not carry exactly the signed address (`delivery_not_in_mandate`).
+The agent sees the cart with the address replaced by its digest, and `cart_hash` is computed over that
+form, so the agent's signature covers the address without the agent learning it. The agent's view of
+the mandate shows only label, city and country.
+**Why:** An agent that is tricked or taken over could not change the item or the price, but it could
+change where the item goes. Binding the address to the user's signature closes that, and a shop needs
+an address to ship at all. The agent needs to know where, not the street or the phone.
+**Trade-off:** One more reason code (14). The address is compared field by field, so a shop that
+reformats it is blocked. The firewall does not scan the address (it is the user's own text and is
+compared exactly), so a courier note cannot be quarantined as an instruction. The audit log records
+that an address changed, never what it is. A cart without a delivery hashes as before.
+
 ## Known limits (stated so the jury hears them from us first)
 - The firewall's rules cannot detect persuasion; the policy engine is what bounds the damage (D26).
 - The UI API has no login: it is meant for the local browser only (bound to 127.0.0.1).

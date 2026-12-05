@@ -32,6 +32,8 @@ Rules:
   options and quantity) and nothing else; do not search for alternatives. With "wait_for_price": true,
   first call `wait_for_price` for each item and buy only when it is reached.
 - A product with "variants" needs the user's choice (a size). Never guess one; say that you need it.
+- Delivery is not yours to choose: the user signed the address and the bank gives it to the shop.
+  A checkout shows it only as a digest; you never need the street or the phone.
 - Write every message to the user, and the final summary, in natural Georgian. Address the user
   informally (შენ, not თქვენ), in short sentences; when something stops, give the reason with amounts.
 

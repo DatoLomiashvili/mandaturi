@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, CheckCircle, HourglassMedium, Key, Prohibit, Sparkle, WifiHigh, WifiSlash, XCircle } from "@phosphor-icons/react";
 import { loadLimits, saveLimits, type Limits } from "../lib/demo";
+import { AddressBook } from "../components/Address";
 import { Card, Label, Screen, TopBar } from "../components/ui";
 import { api } from "../lib/api";
 import type { ControlState, Signer } from "../lib/hooks";
@@ -152,6 +153,8 @@ export function Profile({ s, signer, keyState, resetKeys }: {
             <p className="text-xs text-muted">{s.connected ? "ცვლილებებს მაშინვე ხედავ" : "სერვისები გაშვებულია? (docker compose ps)"}</p>
           </div>
         </Card>
+
+        <AddressBook />
 
         <AssistantLimits />
 

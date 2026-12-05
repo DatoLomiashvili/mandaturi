@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { ShieldCheck, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { MapPin, ShieldCheck, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { AddressPicker, toDelivery } from "../components/Address";
 import { MandateForm } from "../components/MandateForm";
 import { Trail } from "../components/Trail";
 import { Card, Screen, Thumb, TopBar, btn } from "../components/ui";
-import { api, ApiError, type Agent, type MandateView } from "../lib/api";
+import { api, ApiError, type Address, type Agent, type MandateView } from "../lib/api";
+import { countryName } from "../lib/countries";
 import { nowSeconds, randomId } from "../lib/crypto";
 import { assistantName } from "../lib/demo";
 import { optionsText } from "../lib/derive";
@@ -23,6 +25,7 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [address, setAddress] = useState<Address | null>(null);
   const request = id ? s.requests.find((x) => x.request_id === id) : s.requests.find((x) => x.status === "pending");
 
   if (!request || request.status !== "pending") {
@@ -41,6 +44,10 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
 
   async function approve() {
     if (!signer) return;
+    if (!address) {
+      setError("აირჩიე, სად მოგიტანონ.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -68,6 +75,8 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
         credit_requires_human: true,
         items,
         wait_for_price: r.watching,
+        // a copy of the address, signed: the bank gives it to the shop, and only it
+        delivery: toDelivery(address),
         nbf: now - 300,
         exp: now + (r.watching ? r.days * 86400 : 3600),
       };
@@ -153,12 +162,21 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
               <Trail entries={r.trail} who={who} open chosen={new Set(r.items.map((i) => `${i.merchant}/${i.sku}`))} />
             )}
 
+            <Card>
+              <p className="mb-2.5 flex items-center gap-2 text-[15px] font-semibold">
+                <span className="flex size-8 items-center justify-center rounded-lg bg-ink-tint text-ink" aria-hidden><MapPin size={18} /></span>
+                სად მოგიტანონ
+              </p>
+              <AddressPicker value={address} onChange={setAddress} />
+            </Card>
+
             <div className="flex gap-2.5 rounded-2xl bg-allow-tint p-4 text-[13px] leading-relaxed text-allow-text">
               <ShieldCheck size={20} className="mt-0.5 shrink-0" aria-hidden />
               <p>
                 <span className="font-semibold">რას აწერ ხელს. </span>
-                ასისტენტს შეუძლია იყიდოს მხოლოდ ეს (მაღაზია: {shops}), {r.watching ? <>{gel(r.target)} ან ნაკლებ ფასად</> : <>არაუმეტეს {gel(r.total)}-ად</>}, {shortDate(until)}-მდე.
-                {" "}სხვა ნივთს, სხვა ზომას ან უფრო ძვირად მანდატური არ გაატარებს.
+                ასისტენტს შეუძლია იყიდოს მხოლოდ ეს (მაღაზია: {shops}), {r.watching ? <>{gel(r.target)} ან ნაკლებ ფასად</> : <>არაუმეტეს {gel(r.total)}-ად</>}, {shortDate(until)}-მდე
+                {address ? <>, მიწოდებით: {address.label} ({address.city}{address.country !== "GE" ? `, ${countryName(address.country)}` : ""})</> : null}.
+                {" "}სხვა ნივთს, სხვა ზომას, უფრო ძვირად ან სხვა მისამართზე მანდატური არ გაატარებს.
               </p>
             </div>
 
@@ -169,7 +187,7 @@ export function Permission({ s, id, signer, onApproved, onDenied }: {
             )}
             <div className="grid grid-cols-2 gap-2">
               <button onClick={deny} disabled={busy} className={btn.secondary}>უარი</button>
-              <button onClick={approve} disabled={busy || !signer} className={btn.primary}>{busy ? "ხელს ვაწერ…" : "ნებართვა"}</button>
+              <button onClick={approve} disabled={busy || !signer || !address} className={btn.primary}>{busy ? "ხელს ვაწერ…" : "ნებართვა"}</button>
             </div>
             <p className="text-center text-xs text-faint">ნებართვას შენი გასაღებით აწერ ხელს. {who} მას ვერ შეცვლის.</p>
           </>

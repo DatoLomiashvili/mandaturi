@@ -51,6 +51,31 @@ class Cnf(_Strict):
     jwk: EcPublicJwk
 
 
+# ---------- delivery ----------
+
+
+class Delivery(_Strict):
+    """Where the order goes, as the user signed it (DECISIONS D52). A copy, not a reference to the
+    address book: editing or deleting an address later does not change a signed mandate.
+    Any country: many buyers ship to a transport company's warehouse abroad (a US or Chinese
+    address with their customer code in line2), which brings the parcel on to Georgia."""
+
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    recipient: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    phone: Annotated[str, StringConstraints(pattern=r"^\+?[0-9][0-9 ()-]{5,24}$")]
+    country: Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]  # ISO 3166-1 alpha-2
+    region: Annotated[str, StringConstraints(max_length=60)] = ""  # state, province, მხარე
+    city: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    line1: Annotated[str, StringConstraints(min_length=1, max_length=120)]
+    line2: Annotated[str, StringConstraints(max_length=120)] = ""  # flat, suite, customer code
+    postal_code: Annotated[str, StringConstraints(max_length=20)] = ""
+    note: Annotated[str, StringConstraints(max_length=200)] = ""  # for the courier
+
+
+def delivery_digest(delivery: Delivery) -> str:
+    return "sha256:" + sha256_hex(canonical_json(delivery.model_dump(mode="json")))
+
+
 # ---------- mandates ----------
 
 
@@ -87,6 +112,9 @@ class OpenMandate(_Strict):
     items: Annotated[tuple[MandateItem, ...], Field(max_length=20)] = ()
     # With items: do not buy now; buy when a shop's price is at or under each item's max_unit_price.
     wait_for_price: bool = False
+    # Where the shop delivers. The user picks it from their address book when signing;
+    # control passes it to the shop and the policy checks the shop's cart carries exactly it.
+    delivery: Delivery | None = None
     nbf: UnixTime
     exp: UnixTime
 
@@ -141,6 +169,7 @@ class Checkout(_Strict):
     currency: CurrencyCode
     lines: Annotated[tuple[CheckoutLine, ...], Field(min_length=1, max_length=100)]
     total: Tetri
+    delivery: Delivery | None = None  # where the shop will send it; control gave it from the mandate
 
     @model_validator(mode="after")
     def _total_matches_lines(self) -> Checkout:
@@ -150,9 +179,21 @@ class Checkout(_Strict):
         return self
 
 
+def checkout_for_agent(checkout: Checkout) -> dict:
+    """The checkout as the agent sees and signs it. The delivery address appears only as its
+    digest: the agent commits to it without learning where the user lives (DECISIONS D52).
+    Without a delivery the field is left out, so such carts hash as they always did."""
+    data = checkout.model_dump(mode="json")
+    if checkout.delivery is None:
+        data.pop("delivery")
+    else:
+        data["delivery"] = delivery_digest(checkout.delivery)
+    return data
+
+
 def cart_hash(checkout: Checkout) -> str:
-    """Hash of the whole checkout (id, merchant, currency, lines, total)."""
-    return "sha256:" + sha256_hex(canonical_json(checkout.model_dump(mode="json")))
+    """Hash of the whole checkout (id, merchant, currency, lines, total, delivery digest)."""
+    return "sha256:" + sha256_hex(canonical_json(checkout_for_agent(checkout)))
 
 
 # ---------- statements signed by the user (besides the open mandate) ----------

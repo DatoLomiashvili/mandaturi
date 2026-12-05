@@ -74,7 +74,10 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
    Mandaturi refuses and tells it to ask you.
 3. **The bank asks you.** Claude's request appears under "ნებართვას ითხოვს" with exactly what, which
    shop and how much (looked up by Mandaturi, not taken from Claude). "ნებართვა" signs it with your
-   key. Any other item, size or a higher price is then blocked (`item_not_in_mandate`).
+   key. You also choose where it goes, from your addresses in Georgia or abroad (a transport
+   company's warehouse); the bank gives the address to that shop only, and Claude never sees the street
+   or the phone. Any other item, size, a higher price or another address is then blocked
+   (`item_not_in_mandate`, `delivery_not_in_mandate`). Addresses live under "პროფილი".
 4. **Claude buys and reports.** The order shows each step and each of the bank's verdicts.
 5. **Let it choose.** Ask Claude to choose within limits: it sends an open request (budget,
    per-purchase limit, categories, shops) that you can change before signing. Over the limit, a payment
@@ -130,6 +133,7 @@ Every design choice, with its reason and trade-off: **[DECISIONS.md](DECISIONS.m
 | 3 | Merchant allowed | block `merchant_not_allowed` |
 | 4 | Every line's category allowed (skipped if the user signed "any category") | block `category_not_allowed` |
 | 4b | If the user signed for exact items: every line is one of them, same variant, no more, no dearer | block `item_not_in_mandate` |
+| 4c | The shop's cart goes to exactly the delivery address the user signed | block `delivery_not_in_mandate` |
 | 4a | Payment method allowed | block `payment_method_not_allowed` |
 | 5 | Currency matches | block `currency_mismatch` |
 | 6 | Signed cart equals the checkout control fetched itself | block `cart_changed` |

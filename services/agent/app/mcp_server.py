@@ -52,6 +52,9 @@ How a purchase goes:
 3. When the user has chosen: request_purchase_permission (items by url, or by merchant and sku for
    test shops), or request_open_permission if they want you to choose within limits. The user
    approves or refuses in their bank app; tell them so, then call check_permission until answered.
+   Do not ask the user for a delivery address: they choose it in the bank app when they approve, and
+   the bank gives it to the shop. You see only where it goes (label, city, country), never the street,
+   name or phone, and you cannot change it.
 4. With a mandate_id: create_checkout (the sku from lookup_product), then pay. The bank answers allow
    (paid), ask (the user must approve in the bank app; call wait_for_payment) or block (with a reason:
    tell the user, do not try to get around it).

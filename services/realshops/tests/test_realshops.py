@@ -103,12 +103,16 @@ async def test_cart_reads_the_price_again_before_paying(tmp_path):
     z = shops["zoommer"]
     z.reader.locks  # one lock per shop
     p = await z.lookup(URL + "?ref=ad")
-    co = await z.create_checkout([CartItem(sku=p["sku"], quantity=2)])
+    to = {"label": "აშშ საწყობი", "recipient": "Nino", "phone": "+995555123456", "country": "US",
+          "city": "Wilmington", "line1": "100 Carrier Way", "line2": "Suite GE-1", "postal_code": "19801"}
+    co = await z.create_checkout([CartItem(sku=p["sku"], quantity=2)], to)
     assert co["total"] == 17_800 and co["lines"][0]["title"] == "Anker USB-C Hub"
+    assert co["delivery"] == to
     prices["value"] = 99
     z.reader.cache.clear()
     again = await z.get_checkout(co["checkout_id"])
     assert again["total"] == 19_800  # the shop's new price shows, so control sees a changed cart
+    assert again["delivery"] == to
     prices["availability"] = "https://schema.org/OutOfStock"
     z.reader.cache.clear()
     with pytest.raises(ShopPageError, match="out of stock"):  # sold out after the cart was made: no payment

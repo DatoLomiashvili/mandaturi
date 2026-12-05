@@ -58,6 +58,19 @@ async def test_checkout_and_price_change(built):
     assert again["checkout"]["total"] == 4000
 
 
+async def test_the_cart_keeps_the_delivery_address(built):
+    _, _, servers = built
+    to = {"label": "სახლი", "recipient": "ნინო", "phone": "+995555123456", "country": "GE",
+          "city": "თბილისი", "line1": "ჭავჭავაძის 12"}
+    r = await call(servers["tsignebi"], "create_checkout", {"items": [{"sku": "bk-102"}], "delivery": to})
+    co = r.structured_content["checkout"]
+    assert co["delivery"] == to
+    again = (await call(servers["tsignebi"], "get_checkout", {"checkout_id": co["checkout_id"]})).structured_content
+    assert again["checkout"]["delivery"] == to
+    plain = (await call(servers["tsignebi"], "create_checkout", {"items": [{"sku": "bk-102"}]})).structured_content
+    assert "delivery" not in plain["checkout"]
+
+
 async def test_unknown_sku_is_tool_error(built):
     _, _, servers = built
     r = await call(servers["teqnika"], "create_checkout", {"items": [{"sku": "nope"}]})

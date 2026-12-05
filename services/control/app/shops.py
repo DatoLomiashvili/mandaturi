@@ -22,7 +22,8 @@ class ShopGateway(Protocol):
 
     async def search(self, merchant: str, query: str, category: str | None, limit: int) -> Any: ...
     async def get_product(self, merchant: str, sku: str) -> Any: ...
-    async def create_checkout(self, merchant: str, items: list[dict[str, Any]]) -> Any: ...
+    async def create_checkout(self, merchant: str, items: list[dict[str, Any]],
+                              delivery: dict[str, Any] | None = None) -> Any: ...
     async def get_checkout(self, merchant: str, checkout_id: str) -> Any: ...
     async def lookup(self, merchant: str, url: str) -> Any: ...
     async def admin_set_price(self, merchant: str, sku: str, unit_price: int) -> None: ...
@@ -84,8 +85,11 @@ class McpShopGateway:
         data = await self._call(merchant, "get_product", {"sku": sku})
         return data.get("product") if isinstance(data, dict) and "product" in data else data
 
-    async def create_checkout(self, merchant: str, items: list[dict[str, Any]]) -> Any:
-        data = await self._call(merchant, "create_checkout", {"items": items})
+    async def create_checkout(self, merchant: str, items: list[dict[str, Any]],
+                              delivery: dict[str, Any] | None = None) -> Any:
+        """`delivery`: where to send it, from the signed mandate. The shop keeps it on the cart."""
+        args: dict[str, Any] = {"items": items} | ({"delivery": delivery} if delivery else {})
+        data = await self._call(merchant, "create_checkout", args)
         return data.get("checkout") if isinstance(data, dict) and "checkout" in data else data
 
     async def get_checkout(self, merchant: str, checkout_id: str) -> Any:

@@ -12,6 +12,7 @@ Order of checks (first failing check wins):
   4  every line's category allowed (unless any_category)             -> block category_not_allowed
   4b if the user signed for exact items: every line is one of them,
      same variant, no more of it, no dearer (DECISIONS D44)          -> block item_not_in_mandate
+  4c the cart goes to exactly the address the user signed (D52)      -> block delivery_not_in_mandate
   4a payment method allowed (addition, DECISIONS D9)                 -> block payment_method_not_allowed
   5  checkout currency equals mandate currency                       -> block currency_mismatch
   6  closed mandate describes exactly the checkout control fetched   -> block cart_changed
@@ -127,6 +128,10 @@ def evaluate(
             else:
                 continue
             return done(_block(ReasonCode.ITEM_NOT_IN_MANDATE, text))
+
+    # 4c. The shop sends it where the user said, and nowhere else.
+    if checkout.delivery != om.delivery:
+        return done(_block(ReasonCode.DELIVERY_NOT_IN_MANDATE, reasons.delivery_not_in_mandate()))
 
     # 4a. Payment method is one the user allowed.
     if cm.payment_method not in om.allowed_payment_methods:

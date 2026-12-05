@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import { Checks, Card, IconDot, Screen, Thumb, TopBar, btn } from "../components/ui";
 import { Trail } from "../components/Trail";
+import { DeliveryLine } from "../components/Address";
 import { assistantName } from "../lib/demo";
 import type { ControlEvent, Item, MandateView } from "../lib/api";
 import { nowSeconds } from "../lib/crypto";
@@ -291,6 +292,10 @@ export function AgentRun({ s, id, signer }: { s: ControlState; id?: string; sign
             ))}
           </ul>
         </Card>
+      )}
+
+      {m.claims.delivery && (
+        <Card className="mt-4"><DeliveryLine d={m.claims.delivery} /></Card>
       )}
 
       {request?.trail && request.trail.length > 0 && (
