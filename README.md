@@ -7,9 +7,13 @@ no payment keys and has no network route to shops or payments.
 
 GAIA National AI Hackathon 2026, agentic payments.
 
-## Run it
+## Setup & Run
+
+Needs Docker with Compose (Docker Desktop on a Mac). Nothing else: every service builds in its container.
 
 ```bash
+git clone https://github.com/DatoLomiashvili/mandaturi.git
+cd mandaturi
 docker compose up --build
 ```
 
@@ -63,12 +67,67 @@ Claude Desktop (in `claude_desktop_config.json`, with the stack running):
     "args": ["exec", "-i", "mandaturi-mcp-1", "python", "-m", "app.mcp_server", "stdio"] } } }
 ```
 
-Then ask it, for example: „მიყიდე კედები, 42 ზომა, 150 ლარამდე“. It gets exactly what the built-in
+Then ask it, for example: „მიყიდე AirPods 4, 400 ლარამდე“. It gets exactly what the built-in
 agent gets: search, product, permission request, checkout, pay, wait, status messages. While it
 looks, the bank's home screen shows live what it searched and which product pages Mandaturi read for
 it, and its permission request carries that list, so you see what it compared before you approve. It cannot
 reach the shops or the bank, it never sees payment details, and it cannot sign a permission. It has
 its own agent key, so the permission you sign is bound to it, and anything outside it is blocked.
+
+## How the AI does the task
+
+The shopping assistant is an AI agent with tools, not a chatbot with a card. It never holds a payment
+key, a card number or the delivery address, and it has no network route to the shops or the bank: its
+only tools are Mandaturi's agent API. What it may buy is decided by a mandate the user signs in the
+bank app; whether a payment goes through is decided by Mandaturi's policy engine, not by the model.
+
+With your own Claude (over MCP), one purchase goes like this:
+
+1. **Find the shops.** `list_shops` returns the real shops Mandaturi can read (and tells the bank app
+   that a new search has begun).
+2. **Search and compare.** Claude searches the web itself (`site:zoommer.ge airpods`) and reports each
+   search with `report_search`. For every product it considers, it calls `lookup_product` with the
+   page's link: Mandaturi opens the page itself and reads the shop's own product data (schema.org
+   JSON-LD), so the price and stock the user sees come from the shop, not from the model. Claude explains
+   what it ruled out with `post_update`. The bank app shows all of this live.
+3. **Ask for permission.** `request_purchase_permission` (these exact items) or
+   `request_open_permission` (choose within a budget, a per-purchase limit, categories and shops).
+   The user sees what was compared, picks the delivery address and signs the mandate with a key that
+   lives in their browser. If a product comes in sizes or colours and the page is not the exact one,
+   Mandaturi refuses and tells Claude to ask the user.
+4. **Buy.** `create_checkout` builds the cart at the shop, `pay` asks the bank. The policy engine
+   checks the signed mandate against the cart Mandaturi fetched itself and answers
+   **allow** (paid), **ask** (the user approves or denies in the bank app; `wait_for_payment`) or
+   **block** (with a reason in Georgian; the model is told not to work around it).
+5. **Report.** `post_update(final=true)` closes the order with a summary.
+
+Shop data is untrusted. Products from the test shops pass through a firewall that removes instructions
+aimed at the AI (Georgian, English, Russian, invisible characters, HTML comments, base64) before the
+model sees them, and quarantines the product.
+
+**The built-in agent** (`#/new/<request>`, no Claude needed) shops the test shops with the same kind
+of tools in its own loop (`services/agent/app/runner.py`, up to 120 steps): with `ANTHROPIC_API_KEY` Claude plans it through
+the Messages API with tool use, with `OPENAI_API_KEY` any OpenAI-compatible model does, and with no
+key a deterministic scripted shopper does, so the demo also works offline.
+
+## Technologies, AI models and protocols
+
+| Area | What we use |
+|---|---|
+| AI agent | Your own **Claude** (Claude Code or Claude Desktop) over **MCP**; or the built-in agent with Claude via the Anthropic Messages API (`ANTHROPIC_MODEL`, default `claude-sonnet-5-5`), any OpenAI-compatible model (`OPENAI_MODEL`, default `gpt-4o-mini`), or a scripted shopper without a key |
+| Agent ↔ bank | **Model Context Protocol** (MCP Python SDK 2.3.0, streamable HTTP and stdio) for Claude; a REST agent API for the built-in agent |
+| Mandates | Modelled on **AP2** (Agent Payments Protocol v0.2) open and closed mandates, signed as **JWTs with ES256** (ECDSA P-256), algorithm pinned, `cnf` key binding (RFC 7800), JWK thumbprints (RFC 7638); see DECISIONS D4, D6 |
+| User's key | **WebCrypto** in the browser: generated and kept there, never sent; the bank stores only the public key |
+| Policy engine | A pure `decide()` function in Python: 14 ordered checks (table below), every decision explained in Georgian |
+| Firewall | Rule-based detection of prompt injection in shop data: multilingual patterns, Unicode normalisation, invisible characters, HTML comments, base64 |
+| Audit log | Append-only **SHA-256 hash chain** in SQLite, verified live; the browser remembers the last hash it saw |
+| Real shops | Reads public product pages: **schema.org** Product / ProductGroup JSON-LD, follows **robots.txt**, converts foreign prices at the **National Bank of Georgia**'s official daily rate |
+| Payments | A mock bank shaped like **TBC E-Commerce** (create → callback → status → cancel); a **Flitt** test-mode adapter |
+| Live updates | **Server-Sent Events** from control to the bank app |
+| Backend | Python 3.12, **FastAPI**, Pydantic, Uvicorn, httpx, PyJWT + cryptography, SQLite (WAL) |
+| Frontend | **React 19**, TypeScript, Vite, Tailwind CSS 4, Noto Georgian fonts, Phosphor icons |
+| Isolation | **Docker Compose** with separate networks: the agent cannot reach shops or the bank; the shop network has no internet except the real-shop reader |
+| Tests | pytest (unit, ~380 across services), end-to-end over real processes with **Playwright** + Chrome, a Compose test that attacks from inside the agent container |
 
 ## A two-minute demo
 
@@ -108,15 +167,21 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
 ## Architecture
 
 ```
- browser (user key, WebCrypto) ──► control :47800 UI API ─┐
-                                                         ├─ policy engine (pure decide())
- agent :8003 (agent key) ───────► control :8100  agent API┤  firewall · approvals · audit log
-        │ LLM API (internet)                             │  payment adapters · SSE
-        ▼                                                ▼
-   agentnet                                merchant network (internal, no internet)
-                                           ├─ shops :8001   MCP: /tsignebi /teqnika /sakhli /marketi /sporti
-                                           └─ payment :8002 mock bank, TBC E-Commerce shape
-                                              (create → callback → status → cancel)
+ bank app :47801 (React)                                  ┌─ policy engine (pure decide())
+ user key in the browser (WebCrypto) ──► control :47800 ──┤  firewall · approvals · audit log
+                                          UI API          │  payment adapters · SSE
+                                                          │
+ your Claude ──MCP──► mcp :47802 ─┐                       │
+                                  ├────► control :8100 ───┘
+ built-in agent :8003 ────────────┘       agent API
+   (agent keys; agentnet: no route to shops or the bank;
+    the built-in agent may call an LLM API)
+                                                          │
+                              merchant network (internal) ▼
+                              ├─ realshops :8005  reads real shops' product pages (has internet)
+                              ├─ shops :8001      MCP: five test shops /tsignebi /teqnika /sakhli /marketi /sporti
+                              └─ payment :8002    mock bank, TBC E-Commerce shape
+                                                  (create → callback → status → cancel)
 ```
 
 | Service | Folder | What it does |
