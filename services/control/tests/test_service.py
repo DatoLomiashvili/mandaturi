@@ -867,6 +867,40 @@ async def test_a_new_search_leaves_the_earlier_one_out_of_the_request(h):
     assert h.control.activity() == []
 
 
+async def test_a_test_shop_search_shows_the_buyer_what_came_back_and_what_was_blocked(h):
+    _, kid = await claude(h)
+    products = await h.control.search(None, "", None, "teqnika", agent_kid=kid)
+    assert [p["sku"] for p in products] == ["el-1"]
+    [qid] = [q["id"] for q in h.control.store.quarantine()]
+    [trail] = h.control.activity()
+    seen = [e for e in trail["entries"] if e["kind"] == "lookup"]
+    blocked = [e for e in trail["entries"] if e["kind"] == "lookup_failed"]
+    assert [e["sku"] for e in seen] == ["el-1"]  # what the assistant got, as checked
+    assert len(blocked) == 1 and blocked[0]["error"] == "product_quarantined"
+    assert blocked[0]["quarantine_id"] == qid and blocked[0]["merchant"] == "teqnika" and blocked[0]["title"]
+
+    # reading the hostile product by its sku: blocked again, and shown again
+    with pytest.raises(ControlError) as e:
+        await h.control.get_product(None, "teqnika", "el-bad", agent_kid=kid)
+    assert e.value.code == "product_quarantined"
+    assert h.control.activity()[0]["entries"][-1]["quarantine_id"] == qid
+    await h.control.get_product(None, "teqnika", "el-1", agent_kid=kid)
+    assert h.control.activity()[0]["entries"][-1]["sku"] == "el-1"
+
+    # the permission request carries it, so the buyer sees it when approving
+    req = await h.control.create_permission_request(
+        {"agent_kid": kid, "kind": "exact", "task": "ტექნიკა", "items": [{"merchant": "teqnika", "sku": "el-1"}]},
+        builtin=False)
+    assert any(e.get("quarantine_id") == qid for e in req["trail"])
+
+    # without the key (the built-in agent) nothing goes to anyone's trail; a made-up key is refused
+    await h.control.search(None, "", None, "teqnika")
+    assert h.control.activity() == []
+    with pytest.raises(ControlError) as e:
+        await h.control.search(None, "", None, "teqnika", agent_kid="nobody")
+    assert e.value.code == "unknown_agent_key"
+
+
 async def test_old_activity_and_unknown_assistants_do_not_count(h):
     _, kid = await claude(h)
     await h.control.lookup_url(HUB, kid)

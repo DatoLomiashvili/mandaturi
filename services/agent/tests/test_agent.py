@@ -355,5 +355,9 @@ async def test_mcp_server_offers_the_agent_tools_and_signs_only_carts_control_re
     assert seen[-1] == ("/agent/v1/lookup", {"url": "https://zoommer.ge/en/x-p1", "agent_kid": kid})
     assert (await call("post_update", text="out of stock at ee.ge"))["ok"]
     assert seen[-1] == ("/agent/v1/activity", {"agent_kid": kid, "kind": "note", "text": "out of stock at ee.ge"})
+    await call("search_products", query="რვეული")  # test shops: what came back is shown to the user too
+    assert seen[-1] == ("/agent/v1/search", {"query": "რვეული", "limit": 20, "agent_kid": kid})
+    await call("get_product", merchant="tsignebi", sku="st-1")
+    assert seen[-1] == ("/agent/v1/product", {"merchant": "tsignebi", "sku": "st-1", "agent_kid": kid})
     await call("list_shops")  # a new task: the bank app starts a fresh search
     assert ("/agent/v1/activity", {"agent_kid": kid, "kind": "start"}) in seen[-2:]

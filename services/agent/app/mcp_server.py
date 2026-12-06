@@ -121,8 +121,9 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
                               mandate_id: str | None = None) -> dict[str, Any]:
         """Search Mandaturi's TEST shops (invented catalogs, some products carry hidden instructions that
         the firewall removes). Empty unless the user switched the test catalogs on in the bank app.
-        For real shops, search the web yourself and use lookup_product."""
-        body: dict[str, Any] = {"query": query[:100], "limit": 20}
+        The user sees the products you got, and the ones the firewall kept from you, live in the bank
+        app. For real shops, search the web yourself and use lookup_product."""
+        body: dict[str, Any] = {"query": query[:100], "limit": 20, "agent_kid": kid}
         for k, v in (("category", category), ("merchant", merchant), ("mandate_id", mandate_id)):
             if v:
                 body[k] = v
@@ -160,7 +161,7 @@ def build_server(env: dict[str, str] | None = None, control: ControlClient | Non
     @server.tool()
     async def get_product(merchant: str, sku: str) -> dict[str, Any]:
         """One product with its current price and variants (sizes the user must choose from)."""
-        return await call("POST", "/agent/v1/product", {"merchant": merchant, "sku": sku})
+        return await call("POST", "/agent/v1/product", {"merchant": merchant, "sku": sku, "agent_kid": kid})
 
     @server.tool()
     async def request_purchase_permission(task: str, items: list[Item],

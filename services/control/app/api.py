@@ -147,12 +147,14 @@ class SearchIn(_In):
     category: Id | None = None
     merchant: Id | None = None
     limit: Annotated[int, Field(ge=1, le=20)] = 10
+    agent_kid: Annotated[str, StringConstraints(max_length=100)] | None = None  # keeps it in the buyer's live trail
 
 
 class ProductIn(_In):
     mandate_id: Id | None = None
     merchant: Id
     sku: Id
+    agent_kid: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
 class CheckoutItem(_In):
@@ -451,7 +453,8 @@ def build_agent_app(control: Control) -> FastAPI:
 
     @app.post("/agent/v1/search")
     async def search(body: SearchIn) -> dict:
-        products = await control.search(body.mandate_id, body.query, body.category, body.merchant, body.limit)
+        products = await control.search(body.mandate_id, body.query, body.category, body.merchant, body.limit,
+                                         body.agent_kid)
         return {"products": products}
 
     @app.post("/agent/v1/permission-requests")
@@ -473,7 +476,7 @@ def build_agent_app(control: Control) -> FastAPI:
 
     @app.post("/agent/v1/product")
     async def product(body: ProductIn) -> dict:
-        return {"product": await control.get_product(body.mandate_id, body.merchant, body.sku)}
+        return {"product": await control.get_product(body.mandate_id, body.merchant, body.sku, body.agent_kid)}
 
     @app.post("/agent/v1/checkouts")
     async def checkout(body: CheckoutIn) -> dict:

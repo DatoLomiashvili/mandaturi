@@ -292,8 +292,7 @@ class Control:
 
         With the assistant's key, the page is also kept as its activity: the buyer watches what it
         looks at, and its next permission request carries the list (what it compared)."""
-        if agent_kid is not None and agent_kid not in self.store.agent_kids():
-            raise ControlError(400, "unknown_agent_key", "ეს ასისტენტი ბანკთან დაკავშირებული არ არის.")
+        self._known_agent(agent_kid)
         try:
             product = await self._read_url(url)
         except ControlError as exc:
@@ -323,6 +322,21 @@ class Control:
         return result.model_dump()
 
     # ================================================================ activity: what the buyer watches
+
+    def _known_agent(self, agent_kid: str | None) -> None:
+        if agent_kid is not None and agent_kid not in self.store.agent_kids():
+            raise ControlError(400, "unknown_agent_key", "ეს ასისტენტი ბანკთან დაკავშირებული არ არის.")
+
+    def _record_seen(self, agent_kid: str, product: dict) -> None:
+        """A product the assistant saw, as this shop gave it to control (checked, like a lookup)."""
+        self._record_activity(agent_kid, "lookup", {
+            k: product.get(k) for k in ("merchant", "sku", "title", "category", "unit_price", "stock", "link", "foreign")})
+
+    def _record_blocked(self, agent_kid: str, merchant: str, title: str | None, quarantine_id: int) -> None:
+        """A product the firewall kept from the assistant: the buyer can open what was hidden in it."""
+        self._record_activity(agent_kid, "lookup_failed", {
+            "merchant": merchant, "host": "", "url": "", "error": "product_quarantined",
+            "title": (title or "")[:200], "quarantine_id": quarantine_id})
 
     def _record_activity(self, agent_kid: str, kind: str, data: dict[str, Any]) -> dict:
         now = self.clock()
@@ -562,9 +576,13 @@ class Control:
     # ================================================================ agent tools: shopping
 
     async def search(self, mandate_id: str | None, query: str, category: str | None, merchant: str | None,
-                     limit: int = 10) -> list[dict]:
+                     limit: int = 10, agent_kid: str | None = None) -> list[dict]:
+        """Search the test shops through the firewall. With the assistant's key, what came back is
+        also kept as its activity, as a real page it looked up would be: the buyer watches the
+        products it saw and, apart, the ones the firewall kept from it."""
         if mandate_id:
             self._active_mandate(mandate_id)
+        self._known_agent(agent_kid)
         if merchant and merchant not in self.shops.merchants:
             raise ControlError(404, "unknown_merchant")
         searchable = self.searchable_merchants()
@@ -592,6 +610,11 @@ class Control:
         # one event for the whole search, carrying what the firewall stopped in it
         self._emit("agent_action", mandate_id=mandate_id, action="search", query=query[:100],
                    category=category, results=len(clean), shown=len(clean), blocked=blocked)
+        if agent_kid is not None:
+            for b in blocked:
+                self._record_blocked(agent_kid, b["merchant"], b["title"] or b["sku"], b["id"])
+            for p in clean:
+                self._record_seen(agent_kid, p.model_dump())
         return [p.model_dump() for p in clean]
 
     # ================================================================ the form: scope from the request
@@ -732,18 +755,25 @@ class Control:
             "blocked": list(blocked.values()),
         }
 
-    async def get_product(self, mandate_id: str | None, merchant: str, sku: str) -> dict:
+    async def get_product(self, mandate_id: str | None, merchant: str, sku: str,
+                          agent_kid: str | None = None) -> dict:
         if mandate_id:
             self._active_mandate(mandate_id)
+        self._known_agent(agent_kid)
         try:
             raw = await self.shops.get_product(merchant, sku)
         except ShopError as exc:
             raise ControlError(502, "shop_unavailable", str(exc)) from exc
         result = firewall.check_product(merchant, raw)
         if isinstance(result, Quarantined):
-            self._quarantine(result, "product", mandate_id)
+            qid = self._quarantine(result, "product", mandate_id)
+            if agent_kid is not None:
+                self._record_blocked(agent_kid, merchant, _title_of(result.sample) or sku, qid)
             raise ControlError(422, "product_quarantined")
-        return result.model_dump()
+        product = result.model_dump()
+        if agent_kid is not None:
+            self._record_seen(agent_kid, product)
+        return product
 
     async def create_checkout(self, mandate_id: str, merchant: str, items: list[dict[str, Any]]) -> dict:
         """The cart as the agent sees and signs it (models.checkout_for_agent). Where it goes is not

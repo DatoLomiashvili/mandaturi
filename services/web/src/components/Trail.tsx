@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChatCircleText, CheckCircle, Globe, MagnifyingGlass, ShieldCheck, WarningCircle } from "@phosphor-icons/react";
+import { ChatCircleText, CheckCircle, Globe, MagnifyingGlass, ShieldCheck, ShieldWarning, WarningCircle } from "@phosphor-icons/react";
 import type { ActivityEntry } from "../lib/api";
 import { MERCHANTS, clock, foreignAmount, foreignRate, gel } from "../lib/text";
 import { Thumb } from "./ui";
@@ -16,7 +16,7 @@ const shopName = (merchant: string | null, host?: string) => (merchant && MERCHA
 const FAILED: Record<string, string> = {
   product_unreadable: "გვერდი ვერ წავიკითხე",
   shop_not_supported: "ამ მაღაზიას მანდატური ჯერ ვერ კითხულობს",
-  product_quarantined: "ფაირვოლმა დაბლოკა: გვერდზე AI-სთვის განკუთვნილი ტექსტი იყო",
+  product_quarantined: "ფაირვოლმა დაბლოკა: AI-სთვის ჩამალული ბრძანება იყო",
 };
 
 /** Products looked up, one line each (the latest reading of a page wins), the chosen ones first. */
@@ -25,20 +25,28 @@ export function compared(entries: ActivityEntry[], chosen: Set<string> = new Set
   for (const e of entries) if (e.kind === "lookup") byPage.set(e.link ?? `${e.merchant}/${e.sku}`, e);
   const rank = (e: Lookup) => (chosen.has(`${e.merchant}/${e.sku}`) ? 0 : e.stock > 0 ? 1 : 2);
   const products = [...byPage.values()].sort((a, b) => rank(a) - rank(b) || a.unit_price - b.unit_price);
-  // one line per page that could not be read, and none for a page that was read after all
+  // one line per page that could not be read, and none for a page that was read after all;
+  // one per product the firewall kept from the assistant, however often it turned up
   const read = new Set(products.map((p) => p.link).filter(Boolean));
-  const failedByUrl = new Map<string, Failed>();
-  for (const e of entries) if (e.kind === "lookup_failed" && !read.has(e.url)) failedByUrl.set(e.url, e);
-  const failed = [...failedByUrl.values()];
-  const shops = new Set([...products.map((p) => p.merchant), ...failed.map((f) => f.merchant ?? f.host)]);
+  const failedByKey = new Map<string, Failed>();
+  for (const e of entries) {
+    if (e.kind !== "lookup_failed") continue;
+    if (e.quarantine_id != null) failedByKey.set(`q-${e.quarantine_id}`, e);
+    else if (!read.has(e.url)) failedByKey.set(e.url, e);
+  }
+  const all = [...failedByKey.values()];
+  const blocked = all.filter((f) => f.quarantine_id != null);
+  const failed = all.filter((f) => f.quarantine_id == null);
+  const shops = new Set([...products.map((p) => p.merchant), ...all.map((f) => f.merchant ?? f.host)]);
   const searches = entries.filter((e) => e.kind === "web_search").length;
-  return { products, failed, shops, searches };
+  return { products, failed, blocked, shops, searches };
 }
 
 export function trailSummary(entries: ActivityEntry[]) {
-  const { products, shops, searches } = compared(entries);
+  const { products, blocked, shops, searches } = compared(entries);
   const parts = [];
   if (products.length) parts.push(`${products.length} პროდუქტი ${shops.size} მაღაზიაში`);
+  if (blocked.length) parts.push(`${blocked.length} დაიბლოკა`);
   if (searches) parts.push(`${searches} ძებნა ინტერნეტში`);
   return parts.join(" · ") || "ჯერ არაფერი";
 }
@@ -115,7 +123,22 @@ export function pageName(url: string): string {
   return name.length > 60 ? `${name.slice(0, 59)}…` : name;
 }
 
+/** A product the firewall kept from the assistant: what it was, and a way to see what was hidden in it. */
+function BlockedRow({ f }: { f: Failed }) {
+  return (
+    <li className="flex items-center gap-2.5 rounded-xl bg-block-tint p-2">
+      <ShieldWarning size={18} weight="fill" className="shrink-0 text-block" aria-hidden />
+      <span className="min-w-0 flex-1 text-[13px] leading-snug">
+        <span className="block truncate font-semibold text-block-text">{f.title || "პროდუქტი"}</span>
+        <span className="block text-xs text-block-text">{shopName(f.merchant, f.host)} · {FAILED.product_quarantined}</span>
+      </span>
+      <a href={`#/blocked/q-${f.quarantine_id}`} className="shrink-0 text-[13px] font-semibold text-block-text underline">ნახვა</a>
+    </li>
+  );
+}
+
 function FailedRow({ f }: { f: Failed }) {
+  if (f.quarantine_id != null) return <BlockedRow f={f} />;
   const name = pageName(f.url);
   return (
     <li className="flex gap-2.5 text-[13px] leading-snug text-muted">
@@ -140,7 +163,7 @@ function FailedRow({ f }: { f: Failed }) {
  */
 export function Trail({ entries, chosen, who, open = false }: { entries: ActivityEntry[]; chosen?: Set<string>; who: string; open?: boolean }) {
   const [all, setAll] = useState(false);
-  const { products, failed } = compared(entries, chosen);
+  const { products, failed, blocked } = compared(entries, chosen);
   const words = entries.filter((e) => e.kind === "web_search" || e.kind === "note");
   const shown = all ? products : products.slice(0, 6);
 
@@ -171,6 +194,7 @@ export function Trail({ entries, chosen, who, open = false }: { entries: Activit
         </div>
       )}
 
+      {blocked.length > 0 && <ul className="mt-3 space-y-1.5">{blocked.map((f) => <BlockedRow key={f.id} f={f} />)}</ul>}
       {failed.length > 0 && <ul className="mt-3 space-y-1.5">{failed.map((f) => <FailedRow key={f.id} f={f} />)}</ul>}
 
       {words.length > 0 && (

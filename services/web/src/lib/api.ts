@@ -37,7 +37,8 @@ export const api = {
  */
 export type ActivityEntry = { id: number; agent_kid: string; at: number } & (
   | { kind: "lookup"; merchant: string; sku: string; title: string; category: string; unit_price: number; stock: number; link: string | null; foreign?: ForeignPrice | null }
-  | { kind: "lookup_failed"; merchant: string | null; host: string; url: string; error: string }
+  // a page Mandaturi could not read, or (with quarantine_id) a test-shop product the firewall kept from the assistant
+  | { kind: "lookup_failed"; merchant: string | null; host: string; url: string; error: string; title?: string; quarantine_id?: number }
   | { kind: "web_search"; query: string; shops: string[]; note: string }
   | { kind: "note"; text: string }
 );
