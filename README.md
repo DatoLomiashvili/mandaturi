@@ -75,10 +75,12 @@ its own agent key, so the permission you sign is bound to it, and anything outsi
 The page at http://localhost:47801 is **your bank's app**, where Mandaturi runs. The shopping
 assistant is **your own Claude**, connected over MCP (see the section above): put it next to the page.
 
-1. **Ask Claude.** „მიყიდე კედები, 150 ლარამდე". It searches the shops through Mandaturi; products
-   whose descriptions carry instructions for the AI never reach it.
-2. **It asks what it cannot know.** Sneakers come in sizes; if Claude asks for permission without one,
-   Mandaturi refuses and tells it to ask you.
+1. **Ask Claude.** „მიყიდე AirPods 4, 400 ლარამდე". It searches zoommer.ge, alta.ge and ee.ge, has
+   Mandaturi read each product page, and the bank's home screen shows live what it searched, what it
+   compared (price, stock) and why it picked one. (Pick something the shops on the list sell: none of
+   them sells shoes or clothes.)
+2. **It asks what it cannot know.** Where a product comes in sizes, colours or volumes and the page
+   is not the exact one, Mandaturi refuses the request and tells Claude to ask you.
 3. **The bank asks you.** Claude's request appears under "ნებართვას ითხოვს" with exactly what, which
    shop and how much (looked up by Mandaturi, not taken from Claude). "ნებართვა" signs it with your
    key. You also choose where it goes, from your addresses in Georgia or abroad (a transport
@@ -91,8 +93,9 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
    becomes an "ask" that you approve or deny in the bank app within 10 minutes.
 6. **Without Claude:** `#/new/<request>` opens a broad permission by hand, and the built-in scripted
    agent shops.
-7. **Try to cheat.** Change a product's price while an approval waits: the signed cart no longer matches
-   the shop's, so the payment is blocked (`cart_changed`).
+7. **Try to cheat.** With the test shops on (a real shop's price cannot be changed), change a test
+   product's price in "პროფილი" while an approval waits: the signed cart no longer matches the shop's,
+   so the payment is blocked (`cart_changed`).
 8. **Break the bank.** In "პროფილი" switch the test card. "ბანკი უარყოფს": declined, the budget is
    free again. "ბანკი იგვიანებს": the money moves but no reply and no callback come; control finds out
    by asking. "ბანკი დუმს": nothing comes and nothing is paid; the payment expires and the money is freed.
@@ -123,7 +126,7 @@ assistant is **your own Claude**, connected over MCP (see the section above): pu
 | payment | `services/payment` | Mock bank with TBC E-Commerce's paths and fields: access token, create, callback, status, cancel (refund). Test tokens: `tok_ok`, `tok_declined`, `tok_timeout`, `tok_expired` |
 | agent | `services/agent` | Tool-calling loop; its only tools are control's agent API |
 | mcp | `services/agent` (`app/mcp_server.py`) | The same tools as an MCP server, so your own Claude can be the agent |
-| realshops | `services/realshops` | Reads real Georgian shops' product pages by link (schema.org data); simulated carts at live prices |
+| realshops | `services/realshops` | Reads real shops' product pages by link (schema.org data), in Georgia and abroad; simulated carts at live prices |
 | web | `services/web` | React UI: sign, watch, approve, revoke, inspect |
 
 Every design choice, with its reason and trade-off: **[DECISIONS.md](DECISIONS.md)**.
@@ -153,13 +156,15 @@ Unit tests per service, end-to-end tests over real processes, and a Compose test
 
 ```bash
 # unit tests, per service (Python 3.12+)
-cd services/control && pip install -e ".[dev]" && pytest     # 272: policy, mandates, firewall, payments, service, API
-cd services/shops   && pip install -e ".[dev]" && pytest     # 9: MCP tools over the real SDK
-cd services/payment && pip install -e ".[dev]" && pytest     # 8: create, callback, status, cancel
-cd services/agent   && pip install -e ".[dev]" && pytest     # 15: signing, loop, fake LLM servers
+cd services/control   && pip install -e ".[dev]" && pytest   # 326: policy, mandates, firewall, payments, service, API
+cd services/shops     && pip install -e ".[dev]" && pytest   # 10: MCP tools over the real SDK
+cd services/payment   && pip install -e ".[dev]" && pytest   # 8: create, callback, status, cancel
+cd services/agent     && pip install -e ".[dev]" && pytest   # 16: signing, loop, MCP tools, fake LLM servers
+cd services/realshops && pip install -e ".[dev]" && pytest   # 19: page reading, robots.txt, exchange rate
 
 # end to end: all services as real processes + Chrome (needs the four services' deps,
 # `pip install playwright`, Chrome, and `npm ci` in services/web)
+# Linux only: the agent runs on 127.0.0.2, which macOS does not have (on a Mac, run it in a Linux container)
 cd e2e && pytest test_e2e.py test_browser.py
 
 # the real Compose networks, attacked from inside the agent container
@@ -178,7 +183,7 @@ the stack is up, because their fixed addresses on the agent network are already 
 | Mandate format | Imitates AP2 v0.2 open/closed mandates with plain JWTs (not SD-JWT); `allowed_categories` / `any_category`, `credit_requires_human` and revocation are our extensions |
 | Policy engine, firewall, approvals, audit log | **Real**: they decide on real signatures, real carts and real amounts |
 | Network isolation | **Real** Docker networks; attacked from inside the agent container in tests |
-| Shops, real | **Real data, simulated orders**: six Georgian shops read live from their public product pages; carts and payment are simulated |
+| Shops, real | **Real data, simulated orders**: 17 shops (14 Georgian, 3 abroad) read live from their public product pages; foreign prices converted at the National Bank of Georgia's official rate; carts and payment are simulated |
 | Shops, test | **Mock**: five invented Georgian shops with hostile products, JSON catalogs served over real MCP (SDK 2.3.0); on with the demo switch |
 | Payment, default | **Mock** bank that copies TBC E-Commerce's paths, fields and callback behaviour (the callback carries only the payment id; control then asks for the status). No real money, no card data. Not TBC's API: `test_token` in place of a saved card, `Idempotency-Key`, lookup by our order id, and the statuses `Refunded` / `PartiallyRefunded` are our additions |
 | Refunds | **Real** logic against the mock bank: signed by the user's key, sent as TBC's cancel, full or partial, returned to the mandate's budget only when the bank confirms. The shops are not told (they have no orders) |

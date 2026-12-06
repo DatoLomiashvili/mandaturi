@@ -181,6 +181,10 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   demo_user_keys_cleared: "დემო: გასაღებები წაიშალა",
   address_saved: "მიწოდების მისამართი შეინახე",
   address_deleted: "მიწოდების მისამართი წაშალე",
+  permission_requested: "ასისტენტმა ნებართვა ითხოვა",
+  permission_denied: "ნებართვაზე უარი თქვი",
+  flitt_enrolment_rejected: "Flitt-ის ბარათი ვერ მიება",
+  test_catalogs_switched: "სატესტო მაღაზიები გადაირთო",
 };
 
 // Map any audit decision value onto one of the three verdict colours.
