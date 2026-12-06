@@ -103,7 +103,7 @@ export function Home({ s }: { s: ControlState }) {
             <p className="font-semibold text-ink">ჯერ არაფერია. სთხოვე შენს Claude-ს, რამე იყიდოს.</p>
             <p className="mt-1">Claude Code-ში ერთხელ დააკავშირე:</p>
             <code className="mt-1.5 block overflow-x-auto rounded-lg bg-stone px-2.5 py-2 text-[12px] text-ink">claude mcp add --transport http mandaturi http://localhost:47802/mcp</code>
-            <p className="mt-1.5">მერე ახალ სესიაში დაწერე, მაგალითად: „მიყიდე კედები, 42 ზომა, 150 ლარამდე“.</p>
+            <p className="mt-1.5">მერე ახალ სესიაში დაწერე, მაგალითად: „მიყიდე AirPods 4, 400 ლარამდე“.</p>
           </div>
         )}
       </div>
