@@ -10,7 +10,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from .db import Database
+from .db import Database, LockedConnection
 from .mandates import TrustedUserKey, jwk_to_public_key, jwk_thumbprint
 from .models import EcPublicJwk
 
@@ -183,7 +183,7 @@ class Store:
             self.db.conn.execute("ALTER TABLE mandates ADD COLUMN run_updated_at INTEGER")
 
     @property
-    def conn(self) -> sqlite3.Connection:
+    def conn(self) -> LockedConnection:
         return self.db.conn
 
     # ---------------- keys ----------------
